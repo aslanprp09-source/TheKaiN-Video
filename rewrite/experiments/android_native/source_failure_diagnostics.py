@@ -4,9 +4,13 @@ import json
 from pathlib import Path
 import re
 
-STAGES = ('SUBMITTED', 'PREPARATION_STARTED', 'RESOURCES_READY', 'NETWORK_CLIENT_CREATED', 'BIND_REQUESTED',
+LEGACY_STAGES = ('SUBMITTED', 'PREPARATION_STARTED', 'RESOURCES_READY', 'NETWORK_CLIENT_CREATED', 'BIND_REQUESTED',
     'SERVICE_CONNECTED', 'SUPERVISOR_AUTHENTICATED', 'CHILD_ANNOUNCED', 'LIMITS_ARMED', 'PYTHON_ENTERED',
     'FIRST_FETCH_ENTERED', 'FIRST_FETCH_RETURNED', 'RETIRING', 'COMPLETED')
+PREPARATION_STAGES = ('GUARD_READY', 'RESOURCE_INVENTORY_READ', 'RESOURCE_ZIP_ENTRIES_WRITTEN',
+    'RESOURCE_ZIP_FINALIZED', 'RESOURCE_ZIP_DIGEST_READY')
+STAGES = LEGACY_STAGES[:2] + PREPARATION_STAGES + LEGACY_STAGES[2:]
+STAGES_BY_LIMIT = {len(LEGACY_STAGES): LEGACY_STAGES, len(STAGES): STAGES}
 
 
 def rows(path, limit):
@@ -46,15 +50,19 @@ def correlate(source, runtime, commit):
                 raise ValueError('DIAGNOSTIC_SCALAR')
             safe[key] = value
         timeline = peer.get('source_timeline')
-        if not isinstance(timeline, dict) or timeline.get('limit') != len(STAGES) or timeline.get('diagnostic_only') is not True or timeline.get('grants_death_proof') is not False:
+        if not isinstance(timeline, dict) or timeline.get('diagnostic_only') is not True or timeline.get('grants_death_proof') is not False:
+            raise ValueError('TIMELINE_IDENTITY')
+        limit = timeline.get('limit')
+        schema_stages = STAGES_BY_LIMIT.get(limit) if type(limit) is int else None
+        if schema_stages is None:
             raise ValueError('TIMELINE_IDENTITY')
         events = timeline.get('events')
-        if not isinstance(events, list) or not 1 <= len(events) <= len(STAGES):
+        if not isinstance(events, list) or not 1 <= len(events) <= limit:
             raise ValueError('TIMELINE_LIMIT')
         seen = set(); clean = []
         for event in events:
             phase = event.get('phase')
-            if phase not in STAGES or phase in seen or any(type(event.get(k)) is not int or event[k] < 0 for k in ('elapsed_ms', 'wall_ms')):
+            if phase not in schema_stages or phase in seen or any(type(event.get(k)) is not int or event[k] < 0 for k in ('elapsed_ms', 'wall_ms')):
                 raise ValueError('TIMELINE_EVENT')
             seen.add(phase); clean.append({k: event[k] for k in ('phase', 'elapsed_ms', 'wall_ms')})
         safe['source_timeline'] = clean

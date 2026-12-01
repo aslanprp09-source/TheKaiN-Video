@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from rewrite.experiments.android_native.source_failure_diagnostics import STAGES, correlate, rows
+from rewrite.experiments.android_native.source_failure_diagnostics import LEGACY_STAGES, PREPARATION_STAGES, STAGES, correlate, rows
 
 
 class SourceFailureDiagnosticsTest(unittest.TestCase):
@@ -43,3 +43,20 @@ class SourceFailureDiagnosticsTest(unittest.TestCase):
             self.assertEqual(rows(path,4096),[source])
             path.write_bytes(b' '*4097)
             with self.assertRaises(ValueError):rows(path,4096)
+
+    def test_preparation_stages_are_whitelisted_without_reinterpreting_historical_reports(self):
+        source, runtime = self.fixture()
+        timeline = runtime['source_timeline']
+        historical_events = deepcopy(timeline['events'])
+        timeline['limit'] = len(LEGACY_STAGES)
+        self.assertEqual(correlate([source], [runtime], 'e'*40)[0]['source_timeline'], historical_events)
+
+        preparation = [dict(phase=phase, elapsed_ms=110+i, wall_ms=1010+i)
+                       for i, phase in enumerate(PREPARATION_STAGES)]
+        timeline['events'][1:1] = preparation
+        with self.assertRaisesRegex(ValueError, 'TIMELINE_EVENT'):
+            correlate([source], [runtime], 'e'*40)
+        timeline['limit'] = len(STAGES)
+        result = correlate([source], [runtime], 'e'*40)[0]
+        self.assertEqual(result['source_timeline'][1:1+len(preparation)], preparation)
+        self.assertFalse(result['grants_acceptance'])
