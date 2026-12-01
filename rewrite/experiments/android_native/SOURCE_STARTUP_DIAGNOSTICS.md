@@ -49,3 +49,31 @@ Physical ARM64/Samsung remains NOT_RUN; no unchanged phone rerun is requested.
 APK89, Windows race, long background, deep Doze and other open gates remain
 separate. Main, branch protection, signing, release/publication and network
 scope are unchanged. production_ready=false; automatic_publication=false.
+
+## Resource preparation follow-up
+
+On the D2 candidate `051282a`, [#311 API29](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46592644291/job/142458530791)
+failed before format selection. The correlated operation reached Python and
+completed an HTTPS fetch, then reached the existing deadline at 30,092 ms.
+Preparation took 20,243 ms, service binding 3,458 ms and the first fetch
+1,745 ms. Other operations in the same job also slowed across several
+stages. The preparation interval included the guard and descriptor work,
+so it could not identify the fraction spent writing the ZIP.
+
+The owner now buffers writes beneath `ZipOutputStream` with a fixed 64 KiB
+buffer. The ZIP entry order and contents, individual SHA-256 and CRC checks,
+full on-disk ZIP SHA-256, deadline checks and sealing path remain in force.
+An eight-run Linux JDK probe across 3,252 existing assets measured median ZIP
+construction time of 592 ms before buffering and 185 ms with buffering. The
+eight archives had identical SHA-256. A separate same-run asset probe measured
+317,030 delegate writes before buffering and 744 with buffering, with
+byte-identical ZIP output. Android timing still requires on-device evidence.
+
+The existing bounded source timeline now records guard creation, inventory
+read, ZIP entries written, ZIP finalization and ZIP digest completion.
+`RESOURCES_READY` follows descriptor preparation and unlink. Legacy
+14-stage receipts retain their original whitelist. The 19-stage receipts
+grant no new authority and contain elapsed and wall-clock timestamps only.
+The current accepted base includes 97 native cases per API. A fresh
+source-built matrix and the original product, JVM, Lint, host and policy
+gates validate this change. #61 remains open pending exact-source evidence.
