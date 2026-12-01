@@ -148,6 +148,16 @@ reduced asset-read allocations. Its own [#318](https://github.com/aslanprp09-sou
 passed all 97 cases per API, including the corresponding API29 analysis in
 18,269 ms. The D2 cases require separate verification on the combined commit.
 
+At `f731409`, [#322 on API29](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46635390600/job/142607222468)
+reached READY for both C2 and D2. D2 resolved two variants in 8,124 ms and
+loaded the first selection. After selecting the second variant, the queue
+confirmation covered the primary download action before the second tap.
+The failure screenshot and accessibility snapshot show the obstruction.
+The Home action now shares the scaffold's bottom bar with navigation so
+queue feedback appears above the action. The standard Compose test holds the
+notification on screen and requires the action to remain visible, enabled
+and clickable with a real touch. D2 still requires both transfers and history.
+
 ## Limits
 
 Physical ARM64/current-source Samsung acceptance remains NOT_RUN. #46 and #61

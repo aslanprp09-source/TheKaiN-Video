@@ -108,14 +108,22 @@ data class UiActions(
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
         },
         bottomBar = {
-            if (!imeVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                listOf(Page.HOME, Page.DOWNLOADS, Page.LIBRARY).forEach { page ->
-                    NavigationBarItem(selected = state.page == page, onClick = { focus.clearFocus(); actions.navigate(page) },
-                        modifier = Modifier.testTag("nav_${page.name.lowercase(Locale.ROOT)}"),
-                        icon = { Icon(painterResource(page.icon()), null) }, label = { Text(stringResource(page.title())) })
+            if (state.page == Page.HOME || !imeVisible) Column {
+                if (state.page == Page.HOME) {
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)),
+                        contentAlignment = Alignment.TopCenter) {
+                        HomePrimaryAction(state.home, actions)
+                    }
+                }
+                if (!imeVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    listOf(Page.HOME, Page.DOWNLOADS, Page.LIBRARY).forEach { page ->
+                        NavigationBarItem(selected = state.page == page, onClick = { focus.clearFocus(); actions.navigate(page) },
+                            modifier = Modifier.testTag("nav_${page.name.lowercase(Locale.ROOT)}"),
+                            icon = { Icon(painterResource(page.icon()), null) }, label = { Text(stringResource(page.title())) })
+                    }
                 }
             }
-        }, snackbarHost = { SnackbarHost(snackbar) }
+        }, snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("app_snackbar")) }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
@@ -136,7 +144,6 @@ data class UiActions(
 
 @Composable private fun Home(state: ScreenState, actions: UiActions, urlFocus: FocusRequester) {
     val home = state.home
-    val ready = home.phase == AnalysisPhase.READY && home.variant != null
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
@@ -187,19 +194,25 @@ data class UiActions(
                 }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (home.phase == AnalysisPhase.ANALYZING) OutlinedButton(onClick = actions.cancelAnalysis, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cancel_analysis")) {
-                    Text(stringResource(R.string.cancel_analysis))
-                } else Button(onClick = { keyboard?.hide(); focus.clearFocus(); if (ready) actions.download() else actions.analyze() },
-                    enabled = home.draft.isNotBlank() && !home.enqueuePending && (!ready || home.variant?.downloadAllowed == true),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (ready) "download_button" else "analyze_button"),
-                    colors = ButtonDefaults.buttonColors(), shape = RoundedCornerShape(14.dp)) {
-                    if (home.enqueuePending) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else Icon(if (ready) painterResource(R.drawable.ic_downloads) else painterResource(R.drawable.ic_link), null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(if (home.enqueuePending) R.string.submitting else if (ready && home.accepted) R.string.download_again else if (ready) R.string.download else R.string.analyze), fontWeight = FontWeight.SemiBold)
-                }
+    }
+}
+
+@Composable private fun HomePrimaryAction(home: HomeState, actions: UiActions) {
+    val ready = home.phase == AnalysisPhase.READY && home.variant != null
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    Surface(Modifier.widthIn(max = 840.dp).fillMaxWidth(), color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (home.phase == AnalysisPhase.ANALYZING) OutlinedButton(onClick = actions.cancelAnalysis, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cancel_analysis")) {
+                Text(stringResource(R.string.cancel_analysis))
+            } else Button(onClick = { keyboard?.hide(); focus.clearFocus(); if (ready) actions.download() else actions.analyze() },
+                enabled = home.draft.isNotBlank() && !home.enqueuePending && (!ready || home.variant?.downloadAllowed == true),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (ready) "download_button" else "analyze_button"),
+                colors = ButtonDefaults.buttonColors(), shape = RoundedCornerShape(14.dp)) {
+                if (home.enqueuePending) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                else Icon(if (ready) painterResource(R.drawable.ic_downloads) else painterResource(R.drawable.ic_link), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(if (home.enqueuePending) R.string.submitting else if (ready && home.accepted) R.string.download_again else if (ready) R.string.download else R.string.analyze), fontWeight = FontWeight.SemiBold)
             }
         }
     }

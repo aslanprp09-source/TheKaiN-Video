@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +27,7 @@ import androidx.test.uiautomator.Until
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.thekain.video.domain.TransferState
 import com.thekain.video.presentation.*
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.rules.RuleChain
@@ -40,7 +44,7 @@ class M5ComposeTest {
     private var pasted = 0
     private var submitted = 0
     private fun start(initial: ScreenState = ScreenState(), fontScale: Float? = null,
-                      remove: (String, Boolean) -> Unit = { _, _ -> }) {
+                      remove: (String, Boolean) -> Unit = { _, _ -> }, snackbar: SnackbarHostState = SnackbarHostState()) {
         state = mutableStateOf(initial)
         compose.setContent {
             val systemDensity = LocalDensity.current
@@ -55,7 +59,7 @@ class M5ComposeTest {
                     download = { if (!state.value.home.enqueuePending) { submitted++; state.value = state.value.copy(home = state.value.home.copy(enqueuePending = true)) } },
                     removeCompleted = remove,
                     theme = { state.value = state.value.copy(settings = state.value.settings.copy(theme = it)) },
-                    language = { state.value = state.value.copy(settings = state.value.settings.copy(language = it)) }))
+                    language = { state.value = state.value.copy(settings = state.value.settings.copy(language = it)) }), snackbar)
             }
             }
         }
@@ -96,11 +100,24 @@ class M5ComposeTest {
     }
 
     @Test fun actualFormatChoicesAndUnsupportedPauseControls() {
-        start(ScreenState(home = UiFixtures.ready))
+        val snackbar = SnackbarHostState()
+        start(ScreenState(home = UiFixtures.ready), snackbar = snackbar)
+        val feedback = compose.activity.localized("ru").getString(R.string.accepted)
+        compose.runOnIdle {
+            compose.activity.lifecycleScope.launch { snackbar.showSnackbar(feedback, duration = SnackbarDuration.Indefinite) }
+        }
         compose.onNodeWithTag("format_selector").performScrollTo().performClick()
         compose.onNodeWithTag("variant_webm").performClick()
         compose.runOnIdle { assertEquals("webm", state.value.home.selected) }
-        compose.onNodeWithTag("download_button").assertIsDisplayed()
+        compose.onNodeWithText(feedback).assertIsDisplayed()
+        val snackbarBounds = compose.onNodeWithTag("app_snackbar").fetchSemanticsNode().boundsInRoot
+        val download = compose.onNodeWithTag("download_button").assertIsDisplayed().assertIsEnabled()
+        assertTrue("Queue feedback covers the download action", snackbarBounds.bottom <= download.fetchSemanticsNode().boundsInRoot.top)
+        download.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, submitted)
+            snackbar.currentSnackbarData?.dismiss()
+        }
         compose.runOnIdle { state.value = state.value.copy(page = Page.DOWNLOADS, tasks = listOf(UiFixtures.task("owned", TransferState.DOWNLOADING))) }
         compose.onNodeWithTag("pause_owned").assertDoesNotExist()
         compose.onNodeWithTag("cancel_owned").assertIsDisplayed()
