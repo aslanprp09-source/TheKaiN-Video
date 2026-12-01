@@ -56,7 +56,8 @@ public final class IsolatedRuntime implements AutoCloseable {
         this.context=context.getApplicationContext();this.fixtureHome=fixtureHome;this.sourceTransport=sourceTransport;this.notificationExecutor=notificationExecutor;lease=new IsolatedLease(this.context);
         thread.start();supervisor=new Handler(thread.getLooper());
     }
-    private enum SourceStage {SUBMITTED,PREPARATION_STARTED,RESOURCES_READY,NETWORK_CLIENT_CREATED,BIND_REQUESTED,SERVICE_CONNECTED,
+    enum SourceStage {SUBMITTED,PREPARATION_STARTED,GUARD_READY,RESOURCE_INVENTORY_READ,RESOURCE_ZIP_ENTRIES_WRITTEN,
+        RESOURCE_ZIP_FINALIZED,RESOURCE_ZIP_DIGEST_READY,RESOURCES_READY,NETWORK_CLIENT_CREATED,BIND_REQUESTED,SERVICE_CONNECTED,
         SUPERVISOR_AUTHENTICATED,CHILD_ANNOUNCED,LIMITS_ARMED,PYTHON_ENTERED,FIRST_FETCH_ENTERED,FIRST_FETCH_RETURNED,RETIRING,COMPLETED}
     /** First observation per fixed stage, bounded to the enum. Diagnostics never grant death/admission. */
     private static final class SourceTimeline {
@@ -177,7 +178,8 @@ public final class IsolatedRuntime implements AutoCloseable {
             }
             o.canaryWritten=true;
             o.guard=lease.createGuard(o.id);o.leaseObservation="GUARD_CREATED";
-            input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring);
+            o.sourcePhase(SourceStage.GUARD_READY);
+            input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring,o::sourcePhase);
             o.sourcePhase(SourceStage.RESOURCES_READY);
             if(o.canceled || o.retiring)throw new IOException("RESOURCE_RETIRED");
             // Counters and all HTTPS IO belong to the trusted owner, not the isolated UID.

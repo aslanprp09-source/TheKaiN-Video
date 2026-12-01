@@ -2,6 +2,8 @@
 
 The accepted runtime integration (PR #73, rebuild merge
 `0d908102f717b7a88ebf91b2a4c7d8592eb9c4c8`) is incorporated by normal merge.
+The source preparation changes from PR #74 are also incorporated from
+rebuild merge `f20b6d7bcb990786c1cd7ec504e8ec015af336de`.
 The baseline contains 97 native cases per API, including two HTTPS terminal
 cases and the strengthened frame-refusal case. This change adds two format
 cases. A fresh 99-case matrix on the combined commit remains the acceptance
@@ -102,7 +104,7 @@ All original 41 main API35 tests and standard
 API26/29, JVM, Lint, host and CI-policy gates remain intact. Results and resource
 measurements belong to the exact-HEAD PR evidence, not compilation claims.
 
-## Native285 failures and pending correction
+## Earlier device failures
 
 At source `9416bd4a594ec57f4a4c07278c20025bc4e98b76`, run46019812339 did not
 pass any complete native API entry. API35 and29 exposed the separate broker
@@ -127,6 +129,14 @@ and brings the block into view above the fixed download button. The resource
 IDs, localized description, descending order, 48dp targets and both real
 selection taps remain part of acceptance. Both complete downloads and history
 checks must pass on all four APIs.
+
+At `051282a`, [#311](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46592644291)
+passed all 99 cases on API26, API35 and API36. On API29, the real two-format
+analysis reached the 30-second deadline before the selector opened. Resource
+preparation took 20,243 ms. [PR #74](https://github.com/aslanprp09-source/TheKaiN-Video/pull/74)
+buffered ZIP writes and added preparation timings. Its own matrix passed,
+including the earlier single-format source scenario on API29. The two-format
+scenario still requires the fresh combined matrix.
 
 ## Limits
 
