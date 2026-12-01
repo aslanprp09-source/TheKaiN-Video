@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -21,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -216,6 +220,7 @@ data class UiActions(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun SourceDetails(source: SourceMedia, home: HomeState, actions: UiActions) {
     Text(source.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(6.dp)); Text(source.host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -231,25 +236,50 @@ data class UiActions(
     }
     val choices = source.variants.filter { it.audioOnly == selected.audioOnly }
         .sortedWith(compareByDescending<MediaVariant> { it.height }.thenByDescending { it.width }.thenByDescending { it.fps })
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(source, selected.audioOnly, home.enqueuePending) { mutableStateOf(false) }
+    val showChoices = expanded && choices.size > 1
+    val formatSelectorRequester = remember { BringIntoViewRequester() }
     val formatsDescription = stringResource(R.string.available_formats)
+    BackHandler(enabled = showChoices) { expanded = false }
     Text(stringResource(R.string.format), style = MaterialTheme.typography.labelLarge)
-    Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = choices.size > 1 && !home.enqueuePending,
+    Column(Modifier.bringIntoViewRequester(formatSelectorRequester)) {
+        OutlinedButton(onClick = { expanded = !expanded }, enabled = choices.size > 1 && !home.enqueuePending,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("format_selector"), shape = RoundedCornerShape(10.dp)) {
             Text(formatSummary(selected), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Start)
-            Icon(Icons.Default.ArrowDropDown, null)
+            Icon(Icons.Default.ArrowDropDown, null, Modifier.rotate(if (showChoices) 180f else 0f))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.semantics {
-            testTagsAsResourceId = true
-            contentDescription = formatsDescription
-        }.testTag("format_options")) {
-            choices.forEach { variant -> DropdownMenuItem(text = { Column {
-                Text(formatSummary(variant))
-                Text(variant.request.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } },
-                onClick = { expanded = false; actions.select(variant.id) }, modifier = Modifier.heightIn(min = 48.dp)
-                    .semantics { testTagsAsResourceId = true }.testTag("variant_${variant.id}")) }
+        if (showChoices) {
+            var optionsPlaced by remember { mutableStateOf(false) }
+            LaunchedEffect(optionsPlaced) {
+                if (optionsPlaced) formatSelectorRequester.bringIntoView()
+            }
+            // Keep the rows in the activity window. Android 8 can mark a visibly
+            // painted popup's rows invisible when its accessibility bounds disagree.
+            Surface(
+                modifier = Modifier.fillMaxWidth().onPlaced { optionsPlaced = true }
+                    .semantics { contentDescription = formatsDescription }.testTag("format_options"),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Column {
+                    choices.forEach { variant ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(formatSummary(variant))
+                                    Text(variant.request.name, style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                actions.select(variant.id)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("variant_${variant.id}")
+                        )
+                    }
+                }
+            }
         }
     }
     Spacer(Modifier.height(4.dp))

@@ -55,12 +55,12 @@ class OwnedFormatsUiTest {
                         previous = bounds?.let(::Rect)
                         SystemClock.sleep(100)
                     }
-                    throw AssertionError("Actual format selector did not stop moving before its single tap")
+                    throw AssertionError("Actual format control did not stop moving")
                 }
             }
             if (attempt < 6) requireNotNull(device.findObject(By.res("home_content"))).scroll(Direction.DOWN, .7f)
         }
-        throw AssertionError("Actual format selector was not visible")
+        throw AssertionError("Actual format control was not fully visible")
     }
 
     private fun captureFormatFailure() {
@@ -172,11 +172,11 @@ class OwnedFormatsUiTest {
                 UiWindowEvidence.await(activity, "formats-choice-$height")
                 val selector = visible(By.res("format_selector"))
                 assertTrue(selector.isEnabled); selector.click()
-                val popup = device.wait(Until.findObject(By.res("format_options")), 5000)
-                assertNotNull("Actual format popup did not open", popup)
-                assertEquals(activity.localized().getString(R.string.available_formats), popup!!.contentDescription)
+                val options = device.wait(Until.findObject(By.res("format_options")), 5000)
+                assertNotNull("Actual format choices did not open", options)
+                assertEquals(activity.localized().getString(R.string.available_formats), options!!.contentDescription)
                 for (candidate in variants) {
-                    val item = requireNotNull(device.wait(Until.findObject(By.res("variant_${candidate.id}")), 5000))
+                    val item = visible(By.res("variant_${candidate.id}"))
                     assertTrue(item.isEnabled); assertTrue(item.isClickable)
                     val label = "${candidate.width} × ${candidate.height}"
                     assertTrue(item.text.orEmpty().contains(label) || item.findObject(By.textContains(label)) != null)

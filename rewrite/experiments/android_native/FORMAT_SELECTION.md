@@ -75,10 +75,10 @@ a job completed without the existing media verification.
    in both tracks and Android MediaPlayer playback. Recreate the Activity,
    reopen the database and check both original records and Open actions.
    Retain selector screenshots, history screenshot and typed process receipts.
-   Popup items expose their own resource semantics; the selector must have a
+   Format items expose their own resource semantics. The selector must have a
    full 48dp visible touch target and stable coordinates before its single tap.
-   The popup has a localized accessibility description, and the existing popup
-   resource-ID assertion remains mandatory alongside enabled/clickable items.
+   The options group has a localized accessibility description and its own
+   resource ID. The test requires both items to be visible, enabled and clickable.
    A failing attempt independently captures a screenshot, bounded URL-redacted
    accessibility-node snapshot (also printed in the raw log), and hierarchy
    before cleanup changes UI. One diagnostic failure cannot erase the others.
@@ -115,13 +115,18 @@ capture's accessibility hierarchy exposed the popup's `android:id/content`
 container without the popup resource ID or menu item nodes. The driver now
 exports bounded, redacted saved nodes directly into the host log.
 
-The next D2 candidate gives the popup a user-facing accessibility description
-instead of relying on a test tag alone to expose its noninteractive container,
-checks stable full-height selector bounds before a single tap, and separates
-diagnostic collection. It preserves the popup, choice/order/selection,
-actual-media and history assertions. The combined commit must demonstrate
-popup discovery and both selections on API26 and pass the full matrix before
-independent review.
+The follow-up added accessible names and independent diagnostics. On
+[`685f610` in #309](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46589651168/job/142450125743),
+the popup was visible and both row IDs appeared in the raw accessibility
+nodes. API26 reported the popup window at `[84,494][499,788]` while its nodes
+were at `[84,1297][499,1591]`. The bounds did not intersect, so the rows
+were flagged invisible and could not be selected through accessibility.
+
+The selector now expands the choices in the activity's scrollable content
+and brings the block into view above the fixed download button. The resource
+IDs, localized description, descending order, 48dp targets and both real
+selection taps remain part of acceptance. Both complete downloads and history
+checks must pass on all four APIs.
 
 ## Limits
 
