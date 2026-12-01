@@ -77,3 +77,29 @@ grant no new authority and contain elapsed and wall-clock timestamps only.
 The current accepted base includes 97 native cases per API. A fresh
 source-built matrix and the original product, JVM, Lint, host and policy
 gates validate this change. #61 remains open pending exact-source evidence.
+
+## Per-resource allocations
+
+The combined D2 commit `29130dc` reached the 30-second source deadline in
+the earlier single-format UI test on
+[#316 API29](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46624488818/job/142568443765).
+The owned runtime journal recorded 23,906 ms of preparation, including
+21,533 ms in the asset entry loop. Binding took 4,696 ms. The worker never
+entered Python and the broker received zero requests for this operation.
+Several earlier operations in the same job completed preparation in
+roughly 1,700 ms. The entry loop timing includes reads, hashing and writes.
+
+Each entry now reads into one array sized by its validated inventory length.
+The reader checks cancellation and the absolute deadline before allocating,
+before reads of up to 16 KiB, and before checking EOF. It rejects short or
+overlong assets. The loop reuses its SHA-256 and CRC32 instances for the next
+entry. The owner still validates every SHA-256 and independently rehashes
+the finished ZIP before handing off the unlinked read-only descriptor.
+
+An eight-run Linux JDK probe modeled both read loops against 3,252 runtime
+assets. Median cumulative thread allocation fell from 203.6 MB to 56.3 MB.
+All output archives shared the same SHA-256. This measures host allocations
+during construction. Android latency and resident memory require device
+evidence. The existing Android asset-cancellation case also exercises exact
+and empty assets, truncated and overlong inputs, the per-entry limit,
+the absolute deadline and cancellation between chunks.

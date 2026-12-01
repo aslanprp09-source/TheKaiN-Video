@@ -4,6 +4,8 @@ The accepted runtime integration (PR #73, rebuild merge
 `0d908102f717b7a88ebf91b2a4c7d8592eb9c4c8`) is incorporated by normal merge.
 The source preparation changes from PR #74 are also incorporated from
 rebuild merge `f20b6d7bcb990786c1cd7ec504e8ec015af336de`.
+The bounded asset-read changes from PR #75 are incorporated from rebuild
+merge `3f5df9549e2620a24ad5e847de9b71db63d82c99`.
 The baseline contains 97 native cases per API, including two HTTPS terminal
 cases and the strengthened frame-refusal case. This change adds two format
 cases. A fresh 99-case matrix on the combined commit remains the acceptance
@@ -137,6 +139,14 @@ preparation took 20,243 ms. [PR #74](https://github.com/aslanprp09-source/TheKai
 buffered ZIP writes and added preparation timings. Its own matrix passed,
 including the earlier single-format source scenario on API29. The two-format
 scenario still requires the fresh combined matrix.
+
+At `29130dc`, [#316](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46624488818)
+passed all 99 cases on API26, API35 and API36. On API29, the preceding
+single-format source analysis expired before D2 could run. The 23,906 ms
+preparation included 21,533 ms in the asset-entry loop. [PR #75](https://github.com/aslanprp09-source/TheKaiN-Video/pull/75)
+reduced asset-read allocations. Its own [#318](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46627789148)
+passed all 97 cases per API, including the corresponding API29 analysis in
+18,269 ms. The D2 cases require separate verification on the combined commit.
 
 ## Limits
 
