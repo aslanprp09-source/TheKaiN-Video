@@ -13,6 +13,8 @@ import java.util.zip.*;
 /** Inventory comes from this installed APK; bytes come from assets, never a mutable Python cache. */
 final class IsolatedResources {
     private static final char[] HEX_DIGITS="0123456789abcdef".toCharArray();
+    private static final int MAX_ASSET_BYTES = 32 * 1024 * 1024;
+    private static final int ASSET_CHUNK_BYTES = 16 * 1024;
     static String hex(byte[] data) {
         // Called for every verified asset before the operation deadline. Avoid
         // allocating a Formatter and format parser for each digest byte.
@@ -41,10 +43,20 @@ final class IsolatedResources {
         if(stop.getAsBoolean() || Thread.currentThread().isInterrupted())throw new IOException("RESOURCE_RETIRED");
         if(SystemClock.elapsedRealtime()>=request.deadline)throw new IOException("RESOURCE_DEADLINE");
     }
-    private static byte[] checkedBytes(InputStream in,int max,RuntimeRequest request,BooleanSupplier stop) throws Exception {
-        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;
-        for(;;) {check(request,stop);n=in.read(b);if(n<0)break;if(out.size()+n>max)throw new IOException("RESOURCE_LIMIT");out.write(b,0,n);}
-        return out.toByteArray();
+    static byte[] readAsset(InputStream in, int length, RuntimeRequest request, BooleanSupplier stop) throws IOException {
+        if (length < 0 || length > MAX_ASSET_BYTES) throw new IOException("RESOURCE_BUDGET");
+        check(request, stop);
+        byte[] raw = new byte[length];
+        int offset = 0;
+        while (offset < raw.length) {
+            check(request, stop);
+            int count = in.read(raw, offset, Math.min(ASSET_CHUNK_BYTES, raw.length - offset));
+            if (count < 1) throw new IOException("RESOURCE_HASH");
+            offset += count;
+        }
+        check(request, stop);
+        if (in.read() != -1) throw new IOException("RESOURCE_LIMIT");
+        return raw;
     }
     static IsolatedInput prepare(Context context,RuntimeRequest request,int mode,File fixtureHome,IsolatedLease.Guard guard,BooleanSupplier stop) throws Exception {
         return prepare(context,request,mode,fixtureHome,guard,stop,stage -> {});
@@ -67,6 +79,8 @@ final class IsolatedResources {
             // ZIP header fields generate many single-byte writes at this layer.
             try (ZipOutputStream out = new ZipOutputStream(
                     new BufferedOutputStream(new FileOutputStream(zip), 64 * 1024))) {
+                MessageDigest assetHash = MessageDigest.getInstance("SHA-256");
+                CRC32 crc = new CRC32();
                 for(String entry:entries) {
                     check(request,stop);
                     String std="lib/python3.14/",site=std+"site-packages/";
@@ -74,15 +88,28 @@ final class IsolatedResources {
                     String name=entry.startsWith(site)?entry.substring(site.length()):entry.substring(std.length());
                     if(name.isEmpty() || name.startsWith("/") || !names.add(name))throw new IOException("RESOURCE_COLLISION");
                     JSONObject expected=inventory.getJSONObject(entry);long length=expected.getLong("bytes");total+=length;
-                    if(length<0 || length>32*1024*1024 || total>150L*1024*1024)throw new IOException("RESOURCE_BUDGET");
+                    if(length<0 || length>MAX_ASSET_BYTES || total>150L*1024*1024)throw new IOException("RESOURCE_BUDGET");
                     byte[] raw;
-                    try(InputStream in=context.getAssets().open("runtime/"+abi+"/"+entry)) {raw=checkedBytes(in,(int)length,request,stop);}
+                    try (InputStream in = context.getAssets().open("runtime/" + abi + "/" + entry)) {
+                        raw = readAsset(in, (int) length, request, stop);
+                    }
                     check(request,stop);
-                    if(raw.length!=length || !hex(MessageDigest.getInstance("SHA-256").digest(raw)).equals(expected.getString("sha256")))
+                    if (!hex(assetHash.digest(raw)).equals(expected.getString("sha256")))
                         throw new IOException("RESOURCE_HASH");
-                    CRC32 crc=new CRC32();crc.update(raw);ZipEntry e=new ZipEntry(name);e.setMethod(ZipEntry.STORED);
-                    e.setSize(raw.length);e.setCompressedSize(raw.length);e.setCrc(crc.getValue());e.setTime(0);
-                    out.putNextEntry(e);for(int offset=0;offset<raw.length;offset+=16384) {check(request,stop);out.write(raw,offset,Math.min(16384,raw.length-offset));}out.closeEntry();
+                    crc.reset();
+                    crc.update(raw);
+                    ZipEntry zipEntry = new ZipEntry(name);
+                    zipEntry.setMethod(ZipEntry.STORED);
+                    zipEntry.setSize(raw.length);
+                    zipEntry.setCompressedSize(raw.length);
+                    zipEntry.setCrc(crc.getValue());
+                    zipEntry.setTime(0);
+                    out.putNextEntry(zipEntry);
+                    for (int offset = 0; offset < raw.length; offset += ASSET_CHUNK_BYTES) {
+                        check(request, stop);
+                        out.write(raw, offset, Math.min(ASSET_CHUNK_BYTES, raw.length - offset));
+                    }
+                    out.closeEntry();
                 }
                 phase.accept(IsolatedRuntime.SourceStage.RESOURCE_ZIP_ENTRIES_WRITTEN);
             }

@@ -12,7 +12,9 @@ import org.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
@@ -84,9 +86,42 @@ class MainIsolatedAnalyzerTest {
         withTimeout(5000) { while (analyzer.lastOutcome == null || analyzer.lastOutcome!!.result.id == previous || analyzer.lastTransport == null) delay(10) }
         proof(rows().last())
     }
+    private fun assertBoundedAssetRead(request: RuntimeRequest) {
+        val bytes = ByteArray(16385) { it.toByte() }
+        val input = object : ByteArrayInputStream(bytes) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                assertTrue("A read must stay within one 16 KiB cancellation interval", length <= 16384)
+                return super.read(buffer, offset, length)
+            }
+        }
+        assertArrayEquals(bytes, IsolatedResources.readAsset(input, bytes.size, request) { false })
+        assertArrayEquals(byteArrayOf(), IsolatedResources.readAsset(ByteArrayInputStream(byteArrayOf()), 0, request) { false })
+        assertEquals("RESOURCE_HASH", assertThrows(IOException::class.java) {
+            IsolatedResources.readAsset(ByteArrayInputStream(bytes), bytes.size + 1, request) { false }
+        }.message)
+        assertEquals("RESOURCE_LIMIT", assertThrows(IOException::class.java) {
+            IsolatedResources.readAsset(ByteArrayInputStream(bytes), bytes.size - 1, request) { false }
+        }.message)
+        val canceledInput = ByteArrayInputStream(bytes)
+        assertEquals("RESOURCE_RETIRED", assertThrows(IOException::class.java) {
+            IsolatedResources.readAsset(canceledInput, bytes.size, request) { canceledInput.available() < bytes.size }
+        }.message)
+        assertEquals(1, canceledInput.available())
+        assertEquals("RESOURCE_BUDGET", assertThrows(IOException::class.java) {
+            IsolatedResources.readAsset(ByteArrayInputStream(bytes), 32 * 1024 * 1024 + 1, request) { false }
+        }.message)
+        val expired = RuntimeRequest(request.id, request.operation, request.url, request.ca,
+            SystemClock.elapsedRealtime() - 1, request.rssLimit, request.virtualHeadroom)
+        val expiredInput = ByteArrayInputStream(bytes)
+        assertEquals("RESOURCE_DEADLINE", assertThrows(IOException::class.java) {
+            IsolatedResources.readAsset(expiredInput, bytes.size, expired) { false }
+        }.message)
+        assertEquals(bytes.size, expiredInput.available())
+    }
     @Test fun earlyCancellationStopsAssetVerificationAndNeverAuthorizesPythonOrLeavesTemporaryFiles() = runBlocking {
         val id = java.util.UUID.randomUUID().toString()
         val request = RuntimeRequest(id, RuntimeRequest.SOURCE_ANALYZE, "$origin/page", 1, SystemClock.elapsedRealtime() + 10000, RuntimeRequest.MAX_RSS, RuntimeRequest.MAX_HEADROOM)
+        assertBoundedAssetRead(request)
         val lease = IsolatedLease(context); val guard = lease.createGuard(id)
         val checks = java.util.concurrent.atomic.AtomicInteger()
         try {
