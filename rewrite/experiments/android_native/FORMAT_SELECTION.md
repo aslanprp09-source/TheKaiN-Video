@@ -1,11 +1,11 @@
 # Real progressive format selection in the internal main APK
 
-Approved source startup diagnostics (PR67, rebuild merge
-`1af20b32a67b49d003bf5eeab015cfe17bcd0a0e`) are incorporated by normal merge.
-Both host intake suites and the existing driver groups are preserved. The
-baseline remains95 native cases plus these2 format cases,97 per API. Runtime
-PR66 is still separate; its accepted merge and a fresh combined matrix are
-required before this PR can be reviewed. PR67 did not establish a #61 fix.
+The accepted runtime integration (PR #73, rebuild merge
+`0d908102f717b7a88ebf91b2a4c7d8592eb9c4c8`) is incorporated by normal merge.
+The baseline contains 97 native cases per API, including two HTTPS terminal
+cases and the strengthened frame-refusal case. This change adds two format
+cases. A fresh 99-case matrix on the combined commit remains the acceptance
+gate. The cold-start root cause in #61 remains open.
 
 Issue #62 follows approved PR #57. This is a small continuation of stage D,
 not a declaration of YouTube, arbitrary-site, separate-track or mux support.
@@ -95,10 +95,9 @@ completion. Another host test runs the real pinned extractor offline under
 the installed audit hook over the committed HTML, checking both candidates
 and unknown fields against actual committed fixture bytes/hashes.
 
-The accepted readiness fix (PR #65, merge `4086d26ec6048582cd5fe349d9e56133cc1c6183`)
-adds two real configure/crash cases to the original93. All95 remain separate
-mandatory gates; the two format cases make **97 per native API**. Both host
-intake suites and both native drivers are retained after the normal base merge.
+The 95 earlier native cases, two terminal cases and two format cases make
+**99 per native API**. The terminal and format host intake suites and native
+drivers remain in the combined workflow.
 All original 41 main API35 tests and standard
 API26/29, JVM, Lint, host and CI-policy gates remain intact. Results and resource
 measurements belong to the exact-HEAD PR evidence, not compilation claims.
@@ -109,21 +108,20 @@ At source `9416bd4a594ec57f4a4c07278c20025bc4e98b76`, run46019812339 did not
 pass any complete native API entry. API35 and29 exposed the separate broker
 terminal-cause issue #64; API36 hit the still-unconfirmed source UI deadline
 #61. API26 reached D2 but could not find the popup container after a real tap.
-The former all-or-nothing capture produced no hierarchy in the raw host job
-log. Instrumentation stdout can remain in logcat rather than am instrument
-output, so this absence alone does not prove the capture failed. The artifact
-was not manually inspected and that failure's popup/window state remains
-unestablished. The driver now exports bounded/redacted saved nodes directly
-from the artifact into the host log, independently of instrumentation stdout.
+The [API26 evidence artifact](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46019812339/artifacts/15210275321)
+shows both format rows visible in the failure screenshot. At that point the
+popup held window focus and MainActivity was resumed and unlocked. The same
+capture's accessibility hierarchy exposed the popup's `android:id/content`
+container without the popup resource ID or menu item nodes. The driver now
+exports bounded, redacted saved nodes directly into the host log.
 
 The next D2 candidate gives the popup a user-facing accessibility description
 instead of relying on a test tag alone to expose its noninteractive container,
 checks stable full-height selector bounds before a single tap, and separates
-diagnostic collection. This is a candidate accessibility/harness correction,
-not a proven API26 root cause or full matrix PASS. It preserves the popup,
-choice/order/selection, actual-media and history assertions. Runtime PR #66
-is developed separately against the rebuild base; a new approved-base merge,
-complete current-source matrix and independent review are still required.
+diagnostic collection. It preserves the popup, choice/order/selection,
+actual-media and history assertions. The combined commit must demonstrate
+popup discovery and both selections on API26 and pass the full matrix before
+independent review.
 
 ## Limits
 
