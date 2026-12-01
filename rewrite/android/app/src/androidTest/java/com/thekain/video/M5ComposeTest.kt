@@ -106,11 +106,13 @@ class M5ComposeTest {
         compose.runOnIdle {
             compose.activity.lifecycleScope.launch { snackbar.showSnackbar(feedback, duration = SnackbarDuration.Indefinite) }
         }
+        compose.onNodeWithText(feedback).assertIsDisplayed()
+        val snackbarBounds = compose.onNodeWithTag("app_snackbar").fetchSemanticsNode().boundsInRoot
+        val contentBounds = compose.onNodeWithTag("home_content").fetchSemanticsNode().boundsInRoot
+        assertTrue("Queue feedback covers the home content", contentBounds.bottom <= snackbarBounds.top)
         compose.onNodeWithTag("format_selector").performScrollTo().performClick()
         compose.onNodeWithTag("variant_webm").performClick()
         compose.runOnIdle { assertEquals("webm", state.value.home.selected) }
-        compose.onNodeWithText(feedback).assertIsDisplayed()
-        val snackbarBounds = compose.onNodeWithTag("app_snackbar").fetchSemanticsNode().boundsInRoot
         val download = compose.onNodeWithTag("download_button").assertIsDisplayed().assertIsEnabled()
         assertTrue("Queue feedback covers the download action", snackbarBounds.bottom <= download.fetchSemanticsNode().boundsInRoot.top)
         download.performTouchInput { click() }

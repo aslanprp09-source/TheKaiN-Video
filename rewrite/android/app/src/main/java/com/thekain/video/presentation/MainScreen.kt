@@ -108,9 +108,12 @@ data class UiActions(
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
         },
         bottomBar = {
-            if (state.page == Page.HOME || !imeVisible) Column {
+            Column {
+                val horizontalInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)
+                // Measure feedback with the bottom bar so it cannot intercept touches in the page or footer.
+                SnackbarHost(snackbar, Modifier.fillMaxWidth().windowInsetsPadding(horizontalInsets).testTag("app_snackbar"))
                 if (state.page == Page.HOME) {
-                    Box(Modifier.fillMaxWidth().windowInsetsPadding(ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)),
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(horizontalInsets),
                         contentAlignment = Alignment.TopCenter) {
                         HomePrimaryAction(state.home, actions)
                     }
@@ -123,7 +126,7 @@ data class UiActions(
                     }
                 }
             }
-        }, snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("app_snackbar")) }
+        }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {

@@ -153,10 +153,13 @@ reached READY for both C2 and D2. D2 resolved two variants in 8,124 ms and
 loaded the first selection. After selecting the second variant, the queue
 confirmation covered the primary download action before the second tap.
 The failure screenshot and accessibility snapshot show the obstruction.
-The Home action now shares the scaffold's bottom bar with navigation so
-queue feedback appears above the action. The standard Compose test holds the
-notification on screen and requires the action to remain visible, enabled
-and clickable with a real touch. D2 still requires both transfers and history.
+An initial layout moved the action above navigation but let transient feedback
+cover the format selector in [standard CI #323](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46638963837).
+The scaffold now measures a dedicated notification row above the action and
+navigation, with the scrollable content ending above that row. The standard
+Compose test holds the notification on screen while selecting a format,
+checks that the row stays clear of the content and action, and taps the
+enabled action. D2 still requires both transfers and history.
 
 ## Limits
 
