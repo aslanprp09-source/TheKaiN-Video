@@ -136,6 +136,22 @@ HEAD and per-API measurements are recorded in the PR only after they execute.
 Physical ARM64 execution of this component is NOT_RUN. Historical ARM64 evidence
 for another source/build does not substitute for it.
 
+## Delayed HTTPS body observation
+
+In [#328 on API 36](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46822593703/job/143268618102),
+the delayed-body fixture returned `TIMEOUT` before an unlabelled assertion
+failed. The failing line covered the return time and immediate quiescence.
+Whole-test timing includes fixture teardown. It cannot identify the failing
+predicate. [#326](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46640486333)
+passed the same test with the same source tree and measured 16 KiB pages.
+
+The `broker/body-deadline.json` observation measures the call itself and records
+the typed result, consumed payload bytes, request counters and quiescence at
+return. The test takes these readings before recording evidence or closing
+the operation. The 300 ms operation deadline and the strict 1,500 ms return
+bound still apply, along with zero payload and immediate quiescence. The six
+original broker cases and their pass records remain the acceptance gate.
+
 ## Remaining work and preserved blockers
 
 After successful CI and fresh independent review, C2 must connect the guarded
