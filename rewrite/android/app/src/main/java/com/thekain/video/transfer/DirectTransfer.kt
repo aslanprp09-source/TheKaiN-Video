@@ -2,6 +2,7 @@ package com.thekain.video.transfer
 
 import com.thekain.video.data.DownloadTask
 import com.thekain.video.domain.*
+import com.thekain.video.storage.VerifiedMedia
 import kotlinx.coroutines.*
 import kotlin.coroutines.EmptyCoroutineContext
 import java.io.File
@@ -17,6 +18,8 @@ interface TransferAdapter {
     suspend fun fetch(task: DownloadTask, stage: File,
         identity: suspend (Long?, String?, Boolean) -> Unit,
         progress: suspend (Long, Long?) -> Unit): File
+
+    fun expectedMedia(task: DownloadTask): VerifiedMedia? = null
 }
 
 /** No cookies, custom trust managers or cleartext fallback in the production factory. */

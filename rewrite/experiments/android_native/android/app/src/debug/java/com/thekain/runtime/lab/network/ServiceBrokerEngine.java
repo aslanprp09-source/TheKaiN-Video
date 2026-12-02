@@ -10,8 +10,12 @@ import java.util.*;
 /** Trusted Service construction only; no child-controlled grants. All actual IO stays in its PID. */
 public final class ServiceBrokerEngine {
     public interface LookupPhase {void started();}
-    public static ControlledHttpsBroker create(Set<String> origins,String fixtureOrigin,byte[] ca,int fault,LookupPhase phase) throws Exception {
+    public static ControlledHttpsBroker create(Set<String> origins,String fixtureOrigin,byte[] ca,String exactUrl,int fault,LookupPhase phase) throws Exception {
         ControlledHttpsBroker.Limits limits=ControlledHttpsBroker.Limits.laboratory();
+        if(exactUrl!=null) {
+            if(fixtureOrigin!=null || ca!=null || fault!=0)throw new IOException("EXACT_PUBLIC_SCOPE");
+            return new ControlledHttpsBroker(PublicHttpsPolicy.exactUrl(origins,exactUrl),limits);
+        }
         if(fixtureOrigin==null && fault==0)return new ControlledHttpsBroker(origins,limits);
         ControlledHttpsBroker.Resolver resolver=host->{
             if(fault==1) {phase.started();for(;;)try {new java.util.concurrent.CountDownLatch(1).await();}catch(InterruptedException ignored) { }}

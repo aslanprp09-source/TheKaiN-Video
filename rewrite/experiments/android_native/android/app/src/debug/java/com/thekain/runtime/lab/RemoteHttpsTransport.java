@@ -14,48 +14,60 @@ import java.util.concurrent.atomic.*;
 public final class RemoteHttpsTransport implements IsolatedTransport {
     private static final AtomicReference<RemoteHttpsTransport> LIVE=new AtomicReference<>();
     public static final class Policy implements IsolatedTransport.Factory {
-        final Set<String> origins;final String fixture;final byte[] ca;final int fault;final long rss,cpu;
+        final Set<String> origins;final String fixture,exactUrl;final byte[] ca;final int fault;final long rss,cpu;
+        private final PublicHttpsPolicy publicPolicy;
         private final Runnable readyReturnBarrier,failureReturnBarrier;
         private volatile RemoteHttpsTransport latest;
-        private Policy(Set<String> origins,String fixture,byte[] ca,int fault,long rss,long cpu) throws Exception {
-            this(origins,fixture,ca,fault,rss,cpu,null,null);
-        }
-        private Policy(Set<String> origins,String fixture,byte[] ca,int fault,long rss,long cpu,Runnable barrier,Runnable failureBarrier) throws Exception {
-            if(fixture==null)new PublicHttpsPolicy(origins);
+        private Policy(Set<String> origins,String fixture,byte[] ca,String exactUrl,int fault,long rss,long cpu,Runnable barrier,Runnable failureBarrier) throws Exception {
+            if(exactUrl!=null) {
+                if(fixture!=null || ca!=null || fault!=0)throw new IOException("EXACT_PUBLIC_SCOPE");
+                RuntimeRequest.validateSourceUrl(exactUrl);
+                publicPolicy=PublicHttpsPolicy.exactUrl(origins,exactUrl);
+            }else if(fixture==null)publicPolicy=new PublicHttpsPolicy(origins);
             else {
+                publicPolicy=null;
                 java.net.URI uri=new java.net.URI(fixture);
                 if(!"https".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()) || uri.getPort()<=0
                     || uri.getRawUserInfo()!=null || uri.getRawFragment()!=null || uri.getRawQuery()!=null || !uri.getRawPath().isEmpty())throw new IOException("OWNED_FIXTURE_SCOPE");
             }
             this.origins=Collections.unmodifiableSet(new HashSet<>(origins));this.fixture=fixture;this.ca=ca==null?null:ca.clone();
-            this.fault=fault;this.rss=rss;this.cpu=cpu;
+            this.exactUrl=exactUrl;this.fault=fault;this.rss=rss;this.cpu=cpu;
             readyReturnBarrier=barrier;failureReturnBarrier=failureBarrier;
         }
-        public static Policy publicOrigins(Set<String> origins) throws Exception {return new Policy(origins,null,null,0,RuntimeRequest.MAX_RSS,10000);}
-        static Policy fixture(String origin,byte[] ca) throws Exception {return new Policy(Collections.singleton(origin),origin,ca,0,RuntimeRequest.MAX_RSS,10000);}
-        Policy fault(int value,long rss,long cpu) throws Exception {return new Policy(origins,fixture,ca,value,rss,cpu);}
+        public static Policy publicOrigins(Set<String> origins) throws Exception {return new Policy(origins,null,null,null,0,RuntimeRequest.MAX_RSS,10000,null,null);}
+        public static Policy publicExactUrl(String origin,String url) throws Exception {
+            RuntimeRequest.validateSourceUrl(url);
+            return new Policy(Collections.singleton(origin),null,null,url,0,RuntimeRequest.MAX_RSS,10000,null,null);
+        }
+        static Policy fixture(String origin,byte[] ca) throws Exception {return new Policy(Collections.singleton(origin),origin,ca,null,0,RuntimeRequest.MAX_RSS,10000,null,null);}
+        Policy fault(int value,long rss,long cpu) throws Exception {return new Policy(origins,fixture,ca,exactUrl,value,rss,cpu,null,null);}
         // Trusted instrumentation only, owned loopback fixture only. Nothing executable crosses IPC.
         Policy holdReadyReturnForTests(Runnable barrier) throws Exception {
             if(fixture==null || barrier==null)throw new IllegalArgumentException("OWNED_FIXTURE_ONLY");
-            return new Policy(origins,fixture,ca,fault,rss,cpu,barrier,null);
+            return new Policy(origins,fixture,ca,null,fault,rss,cpu,barrier,null);
         }
         Policy holdFailureReturnForTests(Runnable barrier) throws Exception {
             if(fixture==null || barrier==null)throw new IllegalArgumentException("OWNED_FIXTURE_ONLY");
-            return new Policy(origins,fixture,ca,fault,rss,cpu,null,barrier);
+            return new Policy(origins,fixture,ca,null,fault,rss,cpu,null,barrier);
         }
         public IsolatedTransport create(Context context,RuntimeRequest request,Counters counters) throws Exception {
+            if(exactUrl!=null)validateRequest(request.url);
             RemoteHttpsTransport value=new RemoteHttpsTransport(context,request,this,counters,false);latest=value;return value;
         }
         public JSONObject evidence() throws Exception {RemoteHttpsTransport value=latest;return value==null?new JSONObject().put("not_started",true):value.evidence();}
         RemoteHttpsTransport latest() {return latest;}
         public void validateCandidate(String url) throws Exception {
-            if(fixture==null)new PublicHttpsPolicy(origins).target(url);
+            if(publicPolicy!=null)publicPolicy.target(url);
             else {RuntimeRequest.validateUrl(url);if(new java.net.URI(url).getPort()!=new java.net.URI(fixture).getPort())throw new IOException("OUT_OF_SCOPE");}
+        }
+        private void validateRequest(String url) throws Exception {
+            if(exactUrl!=null)publicPolicy.requestTarget(url);else validateCandidate(url);
         }
         @Override public void validate(AnalysisMetadata analysis) throws Exception {for(AnalysisMetadata.Format f:analysis.formats())validateCandidate(f.url);}
     }
     private final Context context;
     private final RuntimeRequest request;
+    private final String exactUrl;
     private final Runnable failureReturnBarrier;
     private final boolean transfer;
     private volatile DownloadSession download;
@@ -81,7 +93,7 @@ public final class RemoteHttpsTransport implements IsolatedTransport {
     private volatile long payload,peakRss,peakCpuMs,initialCpu,closeAt=-1,finishedAt;
     private final ServiceConnection connection;
     private RemoteHttpsTransport(Context context,RuntimeRequest request,Policy policy,Counters counters,boolean transfer) throws Exception {
-        this.context=context.getApplicationContext();this.request=request;this.counters=counters;this.transfer=transfer;failureReturnBarrier=policy.failureReturnBarrier;lease=new IsolatedLease(this.context,"https");
+        this.context=context.getApplicationContext();this.request=request;this.counters=counters;this.transfer=transfer;exactUrl=policy.exactUrl;failureReturnBarrier=policy.failureReturnBarrier;lease=new IsolatedLease(this.context,"https");
         if(!ProcessIdentity.read("/proc/self/cmdline",512).split("\u0000",2)[0].equals(context.getPackageName()))throw new IOException("BROKER_OWNER_REQUIRED");
         RemoteHttpsTransport previous=LIVE.get();if(previous!=null && previous.terminated())LIVE.compareAndSet(previous,null);
         if(!LIVE.compareAndSet(null,this))throw new IOException("BROKER_BUSY");
@@ -113,7 +125,7 @@ public final class RemoteHttpsTransport implements IsolatedTransport {
             hello=value;initialCpu=actual.cpu;peakRss=actual.rss;
             if(closed)return;
             if(actual.rss>policy.rss) {fail(RuntimeResult.MEMORY_LIMIT);return;}
-            BrokerConfig config=new BrokerConfig(request.id,request.deadline,policy.origins.toArray(new String[0]),policy.fixture,policy.ca,policy.fault,policy.rss,policy.cpu,guard,transfer);
+            BrokerConfig config=new BrokerConfig(request.id,request.deadline,policy.origins.toArray(new String[0]),policy.fixture,policy.ca,policy.exactUrl,policy.fault,policy.rss,policy.cpu,guard,transfer);
             configured=true;handshake="CONFIGURE";
             remote.configure(config,new IRemoteHttpsOwner.Stub() {
                 private boolean sender(String cap) {return request.id.equals(cap) && hello!=null && Binder.getCallingPid()==hello.pid && Binder.getCallingUid()==android.os.Process.myUid();}
@@ -155,7 +167,9 @@ public final class RemoteHttpsTransport implements IsolatedTransport {
         if(transfer)throw new ChildNetworkGate.Failure(RuntimeResult.OUT_OF_SCOPE);
         if(!fetching.compareAndSet(false,true))throw new ChildNetworkGate.Failure(RuntimeResult.BUSY);
         try {
-            remaining();ready.get(remaining(),TimeUnit.MILLISECONDS);remaining();
+            remaining();
+            if(exactUrl!=null && !exactUrl.equals(url))throw new ChildNetworkGate.Failure(RuntimeResult.OUT_OF_SCOPE);
+            ready.get(remaining(),TimeUnit.MILLISECONDS);remaining();
             int seq=++requests;
             BrokerChunk first=remote.fetch(request.id,seq,url,method);remaining();first.validate();
             if(first.sequence!=seq || first.offset!=0)throw new IOException("BROKER_SEQUENCE");
@@ -193,7 +207,7 @@ public final class RemoteHttpsTransport implements IsolatedTransport {
     public static RemoteHttpsTransport forDownloadUntil(Context context,Policy policy,String url,long deadline) throws Exception {
         long left=deadline-SystemClock.elapsedRealtime();
         if(left<100 || left>30000)throw new IllegalArgumentException("TRANSFER_DEADLINE");
-        policy.validateCandidate(url);
+        policy.validateRequest(url);
         int recovered=recover(context);if(recovered!=IsolatedLease.NO_PENDING && recovered!=IsolatedLease.RECOVERED)throw new IOException("BROKER_RECOVERY_REQUIRED");
         RuntimeRequest request=new RuntimeRequest(UUID.randomUUID().toString(),RuntimeRequest.SOURCE_ANALYZE,url,RuntimeRequest.CA_OWN,
             deadline,RuntimeRequest.MAX_RSS,RuntimeRequest.MAX_HEADROOM);
@@ -333,7 +347,7 @@ public final class RemoteHttpsTransport implements IsolatedTransport {
             .put("ready_notification_seen",readyNotified).put("configure_returned",configureReturned)
             .put("ready_published",ready.isDone() && !ready.isCompletedExceptionally()).put("configure_failure",configureFailure)
             .put("service_absent",serviceGone)
-            .put("transfer_only",transfer)
+            .put("transfer_only",transfer).put("exact_public_url",exactUrl!=null)
             .put("retire_ms",finishedAt==0?-1:finishedAt-closeAt).put("requests",requests).put("payload_bytes",payload)
             .put("owner_python_loaded",ProcessIdentity.read("/proc/self/maps",2*1024*1024).contains("libpython"))
             .put("production_ready",false);

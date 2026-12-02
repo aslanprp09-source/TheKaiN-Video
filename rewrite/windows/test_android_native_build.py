@@ -19,6 +19,7 @@ from rewrite.experiments.android_native import test_readiness_report
 from rewrite.experiments.android_native import test_terminal_report
 from rewrite.experiments.android_native import test_formats_report
 from rewrite.experiments.android_native import test_source_failure_diagnostics
+from rewrite.experiments.android_native import test_external_source_report
 
 
 def load_tests(loader,tests,pattern):
@@ -42,4 +43,5 @@ def load_tests(loader,tests,pattern):
     tests.addTests(loader.loadTestsFromModule(test_terminal_report))
     tests.addTests(loader.loadTestsFromModule(test_formats_report))
     tests.addTests(loader.loadTestsFromModule(test_source_failure_diagnostics))
+    tests.addTests(loader.loadTestsFromModule(test_external_source_report))
     return tests

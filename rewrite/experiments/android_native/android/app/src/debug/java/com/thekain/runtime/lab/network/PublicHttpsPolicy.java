@@ -21,9 +21,10 @@ public final class PublicHttpsPolicy {
     }
     private final Set<String> origins;
     private final byte[] fixtureAddress;
+    private final String exactUrl;
 
-    public PublicHttpsPolicy(Set<String> origins) throws BrokerFailure {this(origins,null);}
-    private PublicHttpsPolicy(Set<String> input,byte[] fixtureAddress) throws BrokerFailure {
+    public PublicHttpsPolicy(Set<String> origins) throws BrokerFailure {this(origins,null,null);}
+    private PublicHttpsPolicy(Set<String> input,byte[] fixtureAddress,String exactUrl) throws BrokerFailure {
         if(input==null || input.isEmpty() || input.size()>8)throw new BrokerFailure(OUT_OF_SCOPE);
         this.fixtureAddress=fixtureAddress==null?null:fixtureAddress.clone();
         Set<String> normalized=new HashSet<>();
@@ -34,11 +35,19 @@ public final class PublicHttpsPolicy {
             normalized.add(target.origin);
         }
         origins=Collections.unmodifiableSet(normalized);
+        this.exactUrl=exactUrl;
+        if(exactUrl!=null)target(exactUrl);
+    }
+    /** Public request scope for one raw URL. Metadata candidates still use the origin scope. */
+    public static PublicHttpsPolicy exactUrl(Set<String> origins,String url) throws BrokerFailure {
+        if(origins==null || origins.size()!=1)throw new BrokerFailure(OUT_OF_SCOPE);
+        if(url==null)throw new BrokerFailure(INVALID_URL);
+        return new PublicHttpsPolicy(origins,null,url);
     }
     /** Instrumentation-only capability for exactly one owned loopback TLS endpoint. Not a public-policy pass. */
     static PublicHttpsPolicy fixture(String origin,InetAddress address) throws BrokerFailure {
         if(address==null || !address.isLoopbackAddress())throw new BrokerFailure(ADDRESS_DENIED);
-        return new PublicHttpsPolicy(Collections.singleton(origin),address.getAddress());
+        return new PublicHttpsPolicy(Collections.singleton(origin),address.getAddress(),null);
     }
     public static final class Target {
         final URI uri;final String host;final int port;final byte[] literal;
@@ -57,6 +66,11 @@ public final class PublicHttpsPolicy {
         Target target=parse(value,fixtureAddress!=null);
         if(!origins.contains(target.origin))throw new BrokerFailure(OUT_OF_SCOPE);
         return target;
+    }
+    boolean exactRequestsOnly() {return exactUrl!=null;}
+    public Target requestTarget(String value) throws BrokerFailure {
+        if(exactUrl!=null && !exactUrl.equals(value))throw new BrokerFailure(OUT_OF_SCOPE);
+        return target(value);
     }
     private static Target parse(String value,boolean fixture) throws BrokerFailure {
         if(value==null || value.length()==0 || value.length()>MAX_URL || value.indexOf('\\')>=0)
