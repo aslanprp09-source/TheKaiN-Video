@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -21,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -104,14 +108,25 @@ data class UiActions(
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
         },
         bottomBar = {
-            if (!imeVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                listOf(Page.HOME, Page.DOWNLOADS, Page.LIBRARY).forEach { page ->
-                    NavigationBarItem(selected = state.page == page, onClick = { focus.clearFocus(); actions.navigate(page) },
-                        modifier = Modifier.testTag("nav_${page.name.lowercase(Locale.ROOT)}"),
-                        icon = { Icon(painterResource(page.icon()), null) }, label = { Text(stringResource(page.title())) })
+            Column {
+                val horizontalInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)
+                // Measure feedback with the bottom bar so it cannot intercept touches in the page or footer.
+                SnackbarHost(snackbar, Modifier.fillMaxWidth().windowInsetsPadding(horizontalInsets).testTag("app_snackbar"))
+                if (state.page == Page.HOME) {
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(horizontalInsets),
+                        contentAlignment = Alignment.TopCenter) {
+                        HomePrimaryAction(state.home, actions)
+                    }
+                }
+                if (!imeVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    listOf(Page.HOME, Page.DOWNLOADS, Page.LIBRARY).forEach { page ->
+                        NavigationBarItem(selected = state.page == page, onClick = { focus.clearFocus(); actions.navigate(page) },
+                            modifier = Modifier.testTag("nav_${page.name.lowercase(Locale.ROOT)}"),
+                            icon = { Icon(painterResource(page.icon()), null) }, label = { Text(stringResource(page.title())) })
+                    }
                 }
             }
-        }, snackbarHost = { SnackbarHost(snackbar) }
+        }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
@@ -132,7 +147,6 @@ data class UiActions(
 
 @Composable private fun Home(state: ScreenState, actions: UiActions, urlFocus: FocusRequester) {
     val home = state.home
-    val ready = home.phase == AnalysisPhase.READY && home.variant != null
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
@@ -183,19 +197,25 @@ data class UiActions(
                 }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (home.phase == AnalysisPhase.ANALYZING) OutlinedButton(onClick = actions.cancelAnalysis, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cancel_analysis")) {
-                    Text(stringResource(R.string.cancel_analysis))
-                } else Button(onClick = { keyboard?.hide(); focus.clearFocus(); if (ready) actions.download() else actions.analyze() },
-                    enabled = home.draft.isNotBlank() && !home.enqueuePending && (!ready || home.variant?.downloadAllowed == true),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (ready) "download_button" else "analyze_button"),
-                    colors = ButtonDefaults.buttonColors(), shape = RoundedCornerShape(14.dp)) {
-                    if (home.enqueuePending) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else Icon(if (ready) painterResource(R.drawable.ic_downloads) else painterResource(R.drawable.ic_link), null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(if (home.enqueuePending) R.string.submitting else if (ready && home.accepted) R.string.download_again else if (ready) R.string.download else R.string.analyze), fontWeight = FontWeight.SemiBold)
-                }
+    }
+}
+
+@Composable private fun HomePrimaryAction(home: HomeState, actions: UiActions) {
+    val ready = home.phase == AnalysisPhase.READY && home.variant != null
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    Surface(Modifier.widthIn(max = 840.dp).fillMaxWidth(), color = MaterialTheme.colorScheme.background, tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (home.phase == AnalysisPhase.ANALYZING) OutlinedButton(onClick = actions.cancelAnalysis, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cancel_analysis")) {
+                Text(stringResource(R.string.cancel_analysis))
+            } else Button(onClick = { keyboard?.hide(); focus.clearFocus(); if (ready) actions.download() else actions.analyze() },
+                enabled = home.draft.isNotBlank() && !home.enqueuePending && (!ready || home.variant?.downloadAllowed == true),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (ready) "download_button" else "analyze_button"),
+                colors = ButtonDefaults.buttonColors(), shape = RoundedCornerShape(14.dp)) {
+                if (home.enqueuePending) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                else Icon(if (ready) painterResource(R.drawable.ic_downloads) else painterResource(R.drawable.ic_link), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(if (home.enqueuePending) R.string.submitting else if (ready && home.accepted) R.string.download_again else if (ready) R.string.download else R.string.analyze), fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -216,6 +236,7 @@ data class UiActions(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun SourceDetails(source: SourceMedia, home: HomeState, actions: UiActions) {
     Text(source.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(6.dp)); Text(source.host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -230,20 +251,51 @@ data class UiActions(
         }
     }
     val choices = source.variants.filter { it.audioOnly == selected.audioOnly }
-    var expanded by remember { mutableStateOf(false) }
+        .sortedWith(compareByDescending<MediaVariant> { it.height }.thenByDescending { it.width }.thenByDescending { it.fps })
+    var expanded by remember(source, selected.audioOnly, home.enqueuePending) { mutableStateOf(false) }
+    val showChoices = expanded && choices.size > 1
+    val formatSelectorRequester = remember { BringIntoViewRequester() }
+    val formatsDescription = stringResource(R.string.available_formats)
+    BackHandler(enabled = showChoices) { expanded = false }
     Text(stringResource(R.string.format), style = MaterialTheme.typography.labelLarge)
-    Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = choices.size > 1 && !home.enqueuePending,
+    Column(Modifier.bringIntoViewRequester(formatSelectorRequester)) {
+        OutlinedButton(onClick = { expanded = !expanded }, enabled = choices.size > 1 && !home.enqueuePending,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("format_selector"), shape = RoundedCornerShape(10.dp)) {
-            Text("${selected.extension} · ${bytes(selected.bytes)}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Start)
-            Icon(Icons.Default.ArrowDropDown, null)
+            Text(formatSummary(selected), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+            Icon(Icons.Default.ArrowDropDown, null, Modifier.rotate(if (showChoices) 180f else 0f))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            choices.forEach { variant -> DropdownMenuItem(text = { Column {
-                Text("${variant.extension} · ${bytes(variant.bytes)}")
-                Text(variant.request.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } },
-                onClick = { expanded = false; actions.select(variant.id) }, modifier = Modifier.heightIn(min = 48.dp).testTag("variant_${variant.id}")) }
+        if (showChoices) {
+            var optionsPlaced by remember { mutableStateOf(false) }
+            LaunchedEffect(optionsPlaced) {
+                if (optionsPlaced) formatSelectorRequester.bringIntoView()
+            }
+            // Keep the rows in the activity window. Android 8 can mark a visibly
+            // painted popup's rows invisible when its accessibility bounds disagree.
+            Surface(
+                modifier = Modifier.fillMaxWidth().onPlaced { optionsPlaced = true }
+                    .semantics { contentDescription = formatsDescription }.testTag("format_options"),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Column {
+                    choices.forEach { variant ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(formatSummary(variant))
+                                    Text(variant.request.name, style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                actions.select(variant.id)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("variant_${variant.id}")
+                        )
+                    }
+                }
+            }
         }
     }
     Spacer(Modifier.height(4.dp))
@@ -258,6 +310,15 @@ data class UiActions(
         Icon(painterResource(R.drawable.ic_library), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(stringResource(if (Build.VERSION.SDK_INT >= 29) R.string.destination_public else R.string.destination_private), style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable private fun formatSummary(variant: MediaVariant): String {
+    val dimensions = when {
+        variant.width != null && variant.height != null -> "${variant.width} × ${variant.height}"
+        variant.height != null -> "${variant.height}p"
+        else -> null
+    }
+    return listOfNotNull(dimensions, variant.extension, bytes(variant.bytes)).joinToString(" · ")
 }
 
 @Composable private fun Preview(poster: ByteArray?, modifier: Modifier) {
