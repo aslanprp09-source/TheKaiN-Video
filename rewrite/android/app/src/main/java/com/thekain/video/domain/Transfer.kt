@@ -20,7 +20,7 @@ enum class TransferError {
 class TransferFailure(val code: TransferError, val retryable: Boolean = false,
                       val retryAfterMillis: Long = 0) : Exception(code.name)
 
-enum class TransferBackend { DIRECT, ISOLATED_OWNED }
+enum class TransferBackend { DIRECT, ISOLATED_OWNED, ISOLATED_EXTERNAL }
 
 data class DirectRequest(val url: String, val name: String, val mime: String,
                          val backend: TransferBackend = TransferBackend.DIRECT) {
