@@ -12,7 +12,7 @@ export ANDROID_AVD_HOME="$RUNNER_TEMP/native-lab-avd"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 collect_broker_evidence() {
   mkdir -p "$evidence/broker"
-  for name in address pinning tls cancellation limits public public-failure; do
+  for name in address pinning tls cancellation body-deadline limits public public-failure; do
     timeout 8 adb -s "$ANDROID_SERIAL" exec-out run-as com.thekain.runtime.lab cat "files/broker-evidence/$name.json" > "$evidence/broker/$name.json" 2>/dev/null || true
   done
 }
@@ -24,6 +24,7 @@ cleanup() {
   if [ "$result" -ne 0 ]; then
     collect_broker_evidence
     if [ -f "$evidence/broker-instrumentation.txt" ]; then tail -150 "$evidence/broker-instrumentation.txt"; fi
+    if [ -s "$evidence/broker/body-deadline.json" ]; then head -c 4096 "$evidence/broker/body-deadline.json"; echo; fi
     if [ -f "$evidence/broker/public-failure.json" ]; then head -c 16384 "$evidence/broker/public-failure.json"; fi
     timeout 8 adb -s "$ANDROID_SERIAL" exec-out run-as com.thekain.runtime.lab cat files/isolated-qa-report.json > "$evidence/failure-qa-report.json" 2>/dev/null || true
     if [ -f "$evidence/diagnostic-instrumentation.txt" ]; then tail -100 "$evidence/diagnostic-instrumentation.txt"; fi

@@ -2,6 +2,7 @@ package com.thekain.runtime.lab.network;
 
 import android.content.Context;
 import android.os.*;
+import android.util.Log;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.thekain.runtime.lab.BuildConfig;
@@ -22,6 +23,8 @@ import static com.thekain.runtime.lab.network.BrokerFailure.Code.*;
 /** Existing native/UID gates remain unchanged; these are separate owner-network component tests. */
 @RunWith(AndroidJUnit4.class)
 public final class ControlledHttpsBrokerTest {
+    private static final int BODY_DEADLINE_MS = 300;
+    private static final int BODY_RETURN_BOUND_MS = 1500;
     private MockWebServer server;
     private HandshakeCertificates trust;
     private InetAddress loopback;
@@ -31,8 +34,12 @@ public final class ControlledHttpsBrokerTest {
     private final ControlledHttpsBroker.Limits ordinary=new ControlledHttpsBroker.Limits(10000,12,512*1024,2*1024*1024,16384,4);
     interface Work {void run() throws Exception;}
     private void fails(BrokerFailure.Code code,Work work) throws Exception {
-        try {work.run();fail("Expected "+code);}catch(BrokerFailure expected) {assertEquals(code,expected.code);
-            assertFalse(expected.toString().contains("fixture-sensitive"));assertNull(expected.getCause());}
+        try {work.run();fail("Expected "+code);}catch(BrokerFailure expected) {assertBrokerFailure(code, expected);}
+    }
+    private static void assertBrokerFailure(BrokerFailure.Code code, BrokerFailure failure) {
+        assertEquals(code, failure.code);
+        assertFalse(failure.toString().contains("fixture-sensitive"));
+        assertNull(failure.getCause());
     }
     @Before public void setup() throws Exception {
         started=SystemClock.elapsedRealtime();startedCpu=android.os.Process.getElapsedCpuTime();startedPss=Debug.getPss();
@@ -117,6 +124,49 @@ public final class ControlledHttpsBrokerTest {
             assertTrue(expected.getCause() instanceof BrokerFailure);assertEquals(code,((BrokerFailure)expected.getCause()).code);
         }
     }
+
+    private void checkDelayedBodyDeadline() throws Exception {
+        server.enqueue(new MockResponse().setBody("late").setBodyDelay(3, TimeUnit.SECONDS));
+        int requestsBefore = server.getRequestCount();
+        ControlledHttpsBroker.Limits limits = new ControlledHttpsBroker.Limits(BODY_DEADLINE_MS, 12, 1024, 2048, 1024, 2);
+        try (ControlledHttpsBroker.Operation op = fixture(limits).operation()) {
+            BrokerFailure failure = null;
+            long before = SystemClock.elapsedRealtime();
+            try {
+                op.fetch(origin + "/deadline", "GET");
+            } catch (BrokerFailure actual) {
+                failure = actual;
+            }
+            // Observe the return before cleanup or evidence collection can change the result.
+            long fetchMs = SystemClock.elapsedRealtime() - before;
+            long payloadBytes = op.payloadBytesRead();
+            boolean quiescent = op.isQuiescent();
+            int brokerRequests = op.requestCount();
+            int connections = op.connectionAttempts();
+            int fixtureRequests = server.getRequestCount() - requestsBefore;
+            try {
+                assertNotNull("Delayed body returned a reply", failure);
+                assertBrokerFailure(TIMEOUT, failure);
+                assertTrue("Delayed body fetch returned after " + fetchMs + " ms", fetchMs < BODY_RETURN_BOUND_MS);
+                assertEquals("Delayed body consumed payload bytes", 0, payloadBytes);
+                assertTrue("Delayed body fetch returned before the broker was quiescent", quiescent);
+            } finally {
+                try {
+                    JSONObject observation = new JSONObject()
+                        .put("diagnostic_only", true).put("grants_acceptance", false).put("fixture_only", true)
+                        .put("deadline_ms", BODY_DEADLINE_MS).put("return_bound_ms", BODY_RETURN_BOUND_MS)
+                        .put("result", failure == null ? "RETURNED_REPLY" : failure.code.name())
+                        .put("fetch_elapsed_ms", fetchMs).put("payload_bytes", payloadBytes).put("quiescent_at_return", quiescent)
+                        .put("broker_requests", brokerRequests).put("connection_attempts", connections).put("fixture_requests", fixtureRequests);
+                    Log.i("TheKaiNBrokerTest", "Delayed body deadline " + observation);
+                    record("body-deadline", observation);
+                } catch (Exception | AssertionError unavailable) {
+                    Log.w("TheKaiNBrokerTest", "Could not record delayed body deadline evidence");
+                }
+            }
+        }
+    }
+
     @Test public void cancelDeadlineAndStuckDnsHaveBoundedActualQuiescence() throws Exception {
         ExecutorService callers=Executors.newFixedThreadPool(2);
         try {
@@ -126,11 +176,7 @@ public final class ControlledHttpsBrokerTest {
                 Thread.sleep(100);long before=SystemClock.elapsedRealtime();op.close();failedFuture(result,CANCELED);
                 assertTrue(SystemClock.elapsedRealtime()-before<1500);assertTrue(op.isQuiescent());assertEquals(0,op.payloadBytesRead());
             }
-            server.enqueue(new MockResponse().setBody("late").setBodyDelay(3,TimeUnit.SECONDS));
-            try(ControlledHttpsBroker.Operation op=fixture(new ControlledHttpsBroker.Limits(300,12,1024,2048,1024,2)).operation()) {
-                long before=SystemClock.elapsedRealtime();fails(TIMEOUT,()->op.fetch(origin+"/deadline","GET"));
-                assertTrue(SystemClock.elapsedRealtime()-before<1500);assertEquals(0,op.payloadBytesRead());assertTrue(op.isQuiescent());
-            }
+            checkDelayedBodyDeadline();
             for(boolean cancel:new boolean[]{true,false}) {
                 CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
                 ControlledHttpsBroker broker=new ControlledHttpsBroker(new PublicHttpsPolicy(Collections.singleton("https://owned.example.org")),host->{
