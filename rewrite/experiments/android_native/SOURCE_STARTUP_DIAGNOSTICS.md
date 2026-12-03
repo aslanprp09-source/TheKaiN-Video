@@ -136,10 +136,12 @@ each observation. Issue #61 tracks the remaining latency investigation.
 ## API 29 scheduler capture
 
 After the normal native run has finished and saved its evidence, a disposable
-API 29 guest can capture a separate Perfetto trace of the existing owned-source
-Home test. The driver keeps the original test exit status and gives the separate
-capture a bounded window. CI saves the trace, instrumentation result, exact
-configuration and copied journals under `source-scheduler/`.
+API 29 guest can capture separate Perfetto traces of the existing owned-source
+Home test. It runs with the existing animation scale, at scale zero, and again
+with the original setting restored. Each profile starts a fresh app process.
+The driver keeps the original test exit status and gives the captures a bounded
+window. CI saves each trace, instrumentation result, exact configuration and
+copied journals under `source-scheduler/`.
 
 In the trace, find the closed `TheKaiN prepare <UUID>` slice on the preparation
 thread of `com.thekain.video.rebuild`. Match its operation ID and owner PID

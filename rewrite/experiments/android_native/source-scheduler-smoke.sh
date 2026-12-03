@@ -62,6 +62,7 @@ buffers { size_kb: 1024 fill_policy: RING_BUFFER }
 duration_ms: 57000
 write_into_file: true
 file_write_period_ms: 1000
+flush_period_ms: 1000
 max_file_size_bytes: 67108864
 data_sources {
   config {

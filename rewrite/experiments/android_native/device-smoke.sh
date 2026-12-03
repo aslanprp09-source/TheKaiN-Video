@@ -53,9 +53,9 @@ PY
   # The disposable API 29 guest can collect a separate profile after acceptance finishes.
   # Preserve the original evidence and reserve time for uploading it within the job limit.
   if [ "$api" = 29 ] && grep -q 'product_boundary_probe=PASS' "$evidence/main-boundary.txt" 2>/dev/null; then
-    if (( SECONDS - device_run_started < 1260 )); then
+    if (( SECONDS - device_run_started < 1120 )); then
       local profile_result=0
-      timeout -k 5 75 bash rewrite/experiments/android_native/source-scheduler-smoke.sh "$evidence/source-scheduler" \
+      timeout -k 5 235 bash rewrite/experiments/android_native/source-scheduler-compare.sh "$evidence/source-scheduler" \
         > "$evidence/source-scheduler-driver.log" 2>&1 || profile_result=$?
       printf '%s\n' "$profile_result" > "$evidence/source-scheduler-driver-exit.txt" || true
     else
