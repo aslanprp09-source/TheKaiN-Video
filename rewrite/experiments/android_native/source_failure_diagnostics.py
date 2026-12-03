@@ -9,8 +9,11 @@ LEGACY_STAGES = ('SUBMITTED', 'PREPARATION_STARTED', 'RESOURCES_READY', 'NETWORK
     'FIRST_FETCH_ENTERED', 'FIRST_FETCH_RETURNED', 'RETIRING', 'COMPLETED')
 PREPARATION_STAGES = ('GUARD_READY', 'RESOURCE_INVENTORY_READ', 'RESOURCE_ZIP_ENTRIES_WRITTEN',
     'RESOURCE_ZIP_FINALIZED', 'RESOURCE_ZIP_DIGEST_READY')
-STAGES = LEGACY_STAGES[:2] + PREPARATION_STAGES + LEGACY_STAGES[2:]
-STAGES_BY_LIMIT = {len(LEGACY_STAGES): LEGACY_STAGES, len(STAGES): STAGES}
+RESOURCE_DETAIL_STAGES = LEGACY_STAGES[:2] + PREPARATION_STAGES + LEGACY_STAGES[2:]
+STAGES = LEGACY_STAGES[:2] + PREPARATION_STAGES + ('PREPARATION_INTERRUPTED',) + LEGACY_STAGES[2:]
+STAGES_BY_LIMIT = {len(stages): stages for stages in (LEGACY_STAGES, RESOURCE_DETAIL_STAGES, STAGES)}
+PREPARATION_CPU_STAGES = ('PREPARATION_STARTED',) + PREPARATION_STAGES + ('PREPARATION_INTERRUPTED', 'RESOURCES_READY')
+MAX_PREPARATION_CPU_MS = (1 << 63) - 1
 
 
 def rows(path, limit):
@@ -24,7 +27,8 @@ def rows(path, limit):
     return result
 
 
-def correlate(source, runtime, commit):
+def correlate(source, runtime, commit, *, operation_id=None):
+    """Return whitelisted diagnostics for one operation or the recent source rows."""
     if not source or not runtime:
         raise ValueError('JOURNAL_MISSING')
     if not re.fullmatch('[0-9a-f]{40}', commit):
@@ -35,8 +39,13 @@ def correlate(source, runtime, commit):
         if not isinstance(key, str) or not re.fullmatch('[0-9a-f-]{36}', key) or key in by_id:
             raise ValueError('RUNTIME_IDENTITY')
         by_id[key] = row
+    selected = source[-6:]
+    if operation_id is not None:
+        selected = [row for row in source if row.get('id') == operation_id]
+        if len(selected) != 1:
+            raise ValueError('SOURCE_OPERATION_IDENTITY')
     result = []
-    for row in source[-6:]:
+    for row in selected:
         if row.get('source_commit') != commit or row.get('id') not in by_id:
             raise ValueError('SOURCE_RUNTIME_MISSING')
         peer = by_id[row['id']]
@@ -59,12 +68,26 @@ def correlate(source, runtime, commit):
         events = timeline.get('events')
         if not isinstance(events, list) or not 1 <= len(events) <= limit:
             raise ValueError('TIMELINE_LIMIT')
-        seen = set(); clean = []
+        seen = set()
+        clean = []
+        last_preparation_cpu_ms = 0
         for event in events:
             phase = event.get('phase')
             if phase not in schema_stages or phase in seen or any(type(event.get(k)) is not int or event[k] < 0 for k in ('elapsed_ms', 'wall_ms')):
                 raise ValueError('TIMELINE_EVENT')
-            seen.add(phase); clean.append({k: event[k] for k in ('phase', 'elapsed_ms', 'wall_ms')})
+            clean_event = {k: event[k] for k in ('phase', 'elapsed_ms', 'wall_ms')}
+            if 'preparation_cpu_ms' in event:
+                cpu_ms = event['preparation_cpu_ms']
+                if (schema_stages is not STAGES or phase not in PREPARATION_CPU_STAGES
+                        or type(cpu_ms) is not int or not last_preparation_cpu_ms <= cpu_ms <= MAX_PREPARATION_CPU_MS
+                        or (phase == 'PREPARATION_STARTED' and cpu_ms != 0)):
+                    raise ValueError('TIMELINE_PREPARATION_CPU')
+                clean_event['preparation_cpu_ms'] = cpu_ms
+                last_preparation_cpu_ms = cpu_ms
+            seen.add(phase)
+            clean.append(clean_event)
+        if {'PREPARATION_INTERRUPTED', 'RESOURCES_READY'} <= seen:
+            raise ValueError('TIMELINE_EVENT')
         safe['source_timeline'] = clean
         network = row.get('network', {})
         safe['network'] = {}

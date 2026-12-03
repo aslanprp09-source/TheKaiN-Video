@@ -57,16 +57,22 @@ public final class IsolatedRuntime implements AutoCloseable {
         thread.start();supervisor=new Handler(thread.getLooper());
     }
     enum SourceStage {SUBMITTED,PREPARATION_STARTED,GUARD_READY,RESOURCE_INVENTORY_READ,RESOURCE_ZIP_ENTRIES_WRITTEN,
-        RESOURCE_ZIP_FINALIZED,RESOURCE_ZIP_DIGEST_READY,RESOURCES_READY,NETWORK_CLIENT_CREATED,BIND_REQUESTED,SERVICE_CONNECTED,
+        RESOURCE_ZIP_FINALIZED,RESOURCE_ZIP_DIGEST_READY,PREPARATION_INTERRUPTED,RESOURCES_READY,NETWORK_CLIENT_CREATED,BIND_REQUESTED,SERVICE_CONNECTED,
         SUPERVISOR_AUTHENTICATED,CHILD_ANNOUNCED,LIMITS_ARMED,PYTHON_ENTERED,FIRST_FETCH_ENTERED,FIRST_FETCH_RETURNED,RETIRING,COMPLETED}
     /** First observation per fixed stage, bounded to the enum. Diagnostics never grant death/admission. */
     private static final class SourceTimeline {
         private final EnumMap<SourceStage,long[]> events=new EnumMap<>(SourceStage.class);
-        synchronized void mark(SourceStage stage) {if(!events.containsKey(stage))events.put(stage,new long[]{SystemClock.elapsedRealtime(),System.currentTimeMillis()});}
+        synchronized void mark(SourceStage stage,long preparationCpuMs) {
+            if(!events.containsKey(stage))events.put(stage,new long[]{SystemClock.elapsedRealtime(),System.currentTimeMillis(),preparationCpuMs});
+        }
         synchronized JSONObject snapshot() throws org.json.JSONException {
             org.json.JSONArray rows=new org.json.JSONArray();
-            for(Map.Entry<SourceStage,long[]> e:events.entrySet())rows.put(new JSONObject().put("phase",e.getKey().name())
-                .put("elapsed_ms",e.getValue()[0]).put("wall_ms",e.getValue()[1]));
+            for(Map.Entry<SourceStage,long[]> e:events.entrySet()) {
+                long[] values=e.getValue();
+                JSONObject row=new JSONObject().put("phase",e.getKey().name()).put("elapsed_ms",values[0]).put("wall_ms",values[1]);
+                if(values[2]>=0)row.put("preparation_cpu_ms",values[2]);
+                rows.put(row);
+            }
             return new JSONObject().put("limit",SourceStage.values().length).put("events",rows).put("diagnostic_only",true).put("grants_death_proof",false);
         }
     }
@@ -77,7 +83,12 @@ public final class IsolatedRuntime implements AutoCloseable {
         final CompletableFuture<Outcome> future=new CompletableFuture<>();
         final OperationTrace trace=new OperationTrace();
         final SourceTimeline sourceTimeline=new SourceTimeline();
-        void sourcePhase(SourceStage stage) {if(request.operation==RuntimeRequest.SOURCE_ANALYZE)sourceTimeline.mark(stage);}
+        void sourcePhase(SourceStage stage) {if(request.operation==RuntimeRequest.SOURCE_ANALYZE)sourceTimeline.mark(stage,-1);}
+        private void preparationPhase(SourceStage stage,long cpuStart) {
+            if(request.operation!=RuntimeRequest.SOURCE_ANALYZE)return;
+            long cpuNow=stage==SourceStage.PREPARATION_STARTED?cpuStart:SystemClock.currentThreadTimeMillis();
+            sourceTimeline.mark(stage,cpuStart<0 || cpuNow<cpuStart?-1:cpuNow-cpuStart);
+        }
         volatile String leaseObservation="NOT_RESERVED",serviceObservation="NOT_OBSERVED";
         volatile long serviceObservedAt;
         volatile String diagnosticService="NOT_OBSERVED";volatile long diagnosticServiceAt;
@@ -170,7 +181,9 @@ public final class IsolatedRuntime implements AutoCloseable {
         }
     }
     private void prepare(Operation o) {
-        o.sourcePhase(SourceStage.PREPARATION_STARTED);
+        // Capture a baseline on this operation's preparation executor only.
+        long cpuStart=o.request.operation==RuntimeRequest.SOURCE_ANALYZE?SystemClock.currentThreadTimeMillis():0;
+        o.preparationPhase(SourceStage.PREPARATION_STARTED,cpuStart);
         IsolatedInput input=null;IsolatedTransport gate=null;
         try {
             try(FileOutputStream out=context.openFileOutput("isolated-owner-canary",Context.MODE_PRIVATE)) {
@@ -178,9 +191,10 @@ public final class IsolatedRuntime implements AutoCloseable {
             }
             o.canaryWritten=true;
             o.guard=lease.createGuard(o.id);o.leaseObservation="GUARD_CREATED";
-            o.sourcePhase(SourceStage.GUARD_READY);
-            input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring,o::sourcePhase);
-            o.sourcePhase(SourceStage.RESOURCES_READY);
+            o.preparationPhase(SourceStage.GUARD_READY,cpuStart);
+            input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring,
+                stage->o.preparationPhase(stage,cpuStart));
+            o.preparationPhase(SourceStage.RESOURCES_READY,cpuStart);
             if(o.canceled || o.retiring)throw new IOException("RESOURCE_RETIRED");
             // Counters and all HTTPS IO belong to the trusted owner, not the isolated UID.
             gate=o.request.operation==RuntimeRequest.SOURCE_ANALYZE
@@ -200,6 +214,7 @@ public final class IsolatedRuntime implements AutoCloseable {
                 catch(Exception e) {prepared.close();retire(o,RuntimeResult.IPC_ERROR);}
             });
         }catch(Exception e) {
+            if(input==null)o.preparationPhase(SourceStage.PREPARATION_INTERRUPTED,cpuStart);
             if(input!=null)input.close();if(o.guard!=null)o.guard.close();if(gate!=null)gate.close();
             supervisor.post(()->{o.preparing=false;if(current(o) && !o.retiring)retire(o,RuntimeResult.INVALID_REQUEST);});
         }

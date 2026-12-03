@@ -103,3 +103,32 @@ during construction. Android latency and resident memory require device
 evidence. The existing Android asset-cancellation case also exercises exact
 and empty assets, truncated and overlong inputs, the per-entry limit,
 the absolute deadline and cancellation between chunks.
+
+## Owner preparation CPU time
+
+On protected `6f522c2`, the existing owned-source UI operation in
+[#338 API 29](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46875012968/job/143446896551)
+retired at 30,235 ms. It spent 21,877 ms preparing resources, including
+19,566 ms in the asset entry loop, then 5,322 ms binding the service. The
+worker had reached child announcement, with zero Python calls and zero
+HTTPS requests. The timeline ends before Python entry. The same-tree control in
+[#336 API 29](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/46865817913/artifacts/15599926433)
+prepared its assets in 10,881 ms. These are elapsed-time observations from
+separately scheduled guests.
+
+The owner now records cumulative `preparation_cpu_ms` alongside elapsed
+time on the preparation executor. Subtract successive readings to measure
+CPU time at the guard, inventory, ZIP entries, finalization, full digest and
+resource handoff boundaries. An exception before the resources are ready
+ends that series at `PREPARATION_INTERRUPTED` after resource preparation
+unwinds. Each operation starts the CPU counter at zero. The bounded
+timeline accepts historical 14- and
+19-stage journals. The new observations are diagnostic only.
+
+Run the existing owned-source UI and early cancellation cases with the full
+native matrix. Match `main/ui.json`'s operation ID to `main-runtime-journal.jsonl`
+in the device artifact. Compare the preparation CPU and elapsed intervals
+for that operation. The difference includes scheduler delays, I/O and
+other waits. These counters alone cannot distinguish them. The
+existing 30-second analysis deadline and resource verification apply to
+each observation. Issue #61 tracks the remaining latency investigation.
