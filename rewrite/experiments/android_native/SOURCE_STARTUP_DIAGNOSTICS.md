@@ -132,3 +132,20 @@ for that operation. The difference includes scheduler delays, I/O and
 other waits. These counters alone cannot distinguish them. The
 existing 30-second analysis deadline and resource verification apply to
 each observation. Issue #61 tracks the remaining latency investigation.
+
+## API 29 scheduler capture
+
+After the normal native run has finished and saved its evidence, a disposable
+API 29 guest can capture a separate Perfetto trace of the existing owned-source
+Home test. The driver keeps the original test exit status and gives the separate
+capture a bounded window. CI saves the trace, instrumentation result, exact
+configuration and copied journals under `source-scheduler/`.
+
+In the trace, find the closed `TheKaiN prepare <UUID>` slice on the preparation
+thread of `com.thekain.video.rebuild`. Match its operation ID and owner PID
+against the captured runtime and source journals. Clip scheduler state durations
+to that slice. `Running` is scheduled execution, `R` and `R+` are runnable
+intervals and other states describe the recorded waits. Report missing intervals
+and trace loss with the result. A sleeping or uninterruptible thread state
+alone does not identify an I/O wait. The separate capture includes tracing
+overhead and uses the existing 30-second analysis budget.

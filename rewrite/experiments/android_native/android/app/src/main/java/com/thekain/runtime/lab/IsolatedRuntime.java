@@ -192,8 +192,14 @@ public final class IsolatedRuntime implements AutoCloseable {
             o.canaryWritten=true;
             o.guard=lease.createGuard(o.id);o.leaseObservation="GUARD_CREATED";
             o.preparationPhase(SourceStage.GUARD_READY,cpuStart);
-            input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring,
-                stage->o.preparationPhase(stage,cpuStart));
+            boolean traceResources=o.request.operation==RuntimeRequest.SOURCE_ANALYZE && Build.VERSION.SDK_INT>=29 && Trace.isEnabled();
+            if(traceResources)Trace.beginSection("TheKaiN prepare "+o.id);
+            try {
+                input=IsolatedResources.prepare(context,o.request,o.mode,fixtureHome,o.guard,()->o.canceled || o.retiring,
+                    stage->o.preparationPhase(stage,cpuStart));
+            }finally {
+                if(traceResources)Trace.endSection();
+            }
             o.preparationPhase(SourceStage.RESOURCES_READY,cpuStart);
             if(o.canceled || o.retiring)throw new IOException("RESOURCE_RETIRED");
             // Counters and all HTTPS IO belong to the trusted owner, not the isolated UID.

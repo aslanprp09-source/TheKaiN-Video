@@ -7,6 +7,7 @@ case "$api/$image/$pages" in
   *) echo 'Unreviewed emulator matrix'; exit 1 ;;
 esac
 mkdir -p "$evidence"
+device_run_started=$SECONDS
 export ANDROID_SERIAL=emulator-5554
 export ANDROID_AVD_HOME="$RUNNER_TEMP/native-lab-avd"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -49,6 +50,18 @@ for line in [s for s in lines if any(term in s for term in terms)][-120:]: print
 PY
   fi
   timeout 8 adb -s "$ANDROID_SERIAL" shell am force-stop com.thekain.runtime.lab >/dev/null 2>&1 || true
+  # The disposable API 29 guest can collect a separate profile after acceptance finishes.
+  # Preserve the original evidence and reserve time for uploading it within the job limit.
+  if [ "$api" = 29 ] && grep -q 'product_boundary_probe=PASS' "$evidence/main-boundary.txt" 2>/dev/null; then
+    if (( SECONDS - device_run_started < 1260 )); then
+      local profile_result=0
+      timeout -k 5 75 bash rewrite/experiments/android_native/source-scheduler-smoke.sh "$evidence/source-scheduler" \
+        > "$evidence/source-scheduler-driver.log" 2>&1 || profile_result=$?
+      printf '%s\n' "$profile_result" > "$evidence/source-scheduler-driver-exit.txt" || true
+    else
+      printf '%s\n' 'PROFILE_SKIPPED_UPLOAD_TIME_RESERVED' > "$evidence/source-scheduler-driver.log" || true
+    fi
+  fi
   exit "$result"
 }
 trap cleanup EXIT
