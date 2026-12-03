@@ -48,6 +48,35 @@ class MainIsolatedAnalyzerTest {
     @After fun cleanup() { server.shutdown() }
     private fun rows(): List<JSONObject> = File(context.filesDir, "isolated-source-evidence.jsonl").takeIf { it.exists() }
         ?.readLines()?.filter { it.isNotBlank() }?.map(::JSONObject) ?: emptyList()
+    private fun checkPreparationCpu(id: String, completed: Boolean) {
+        val runtime = File(context.filesDir, "isolated-evidence.jsonl").useLines { lines ->
+            lines.filter { it.isNotBlank() }.map(::JSONObject).single { it.getString("id") == id }
+        }
+        val timeline = runtime.getJSONObject("source_timeline")
+        assertTrue(timeline.getBoolean("diagnostic_only"))
+        assertFalse(timeline.getBoolean("grants_death_proof"))
+        val events = timeline.getJSONArray("events").let { events ->
+            (0 until events.length()).map(events::getJSONObject)
+        }
+        val preparation = listOf("PREPARATION_STARTED", "GUARD_READY", "RESOURCE_INVENTORY_READ",
+            "RESOURCE_ZIP_ENTRIES_WRITTEN", "RESOURCE_ZIP_FINALIZED", "RESOURCE_ZIP_DIGEST_READY")
+        val measured = events.filter { it.has("preparation_cpu_ms") }
+        assertTrue("The preparation journal must include start and end CPU readings", measured.size >= 2)
+        val phases = measured.map { it.getString("phase") }
+        val end = phases.last()
+        // Cancellation can arrive on either side of the resource handoff.
+        if (completed || end == "RESOURCES_READY") {
+            assertEquals(preparation + "RESOURCES_READY", phases)
+            assertTrue(measured.last().getLong("preparation_cpu_ms") > 0)
+        } else {
+            assertEquals("PREPARATION_INTERRUPTED", end)
+            assertEquals(preparation.take(phases.size - 1), phases.dropLast(1))
+            assertFalse(events.any { it.getString("phase") == "RESOURCES_READY" })
+        }
+        val cpu = measured.map { it.getLong("preparation_cpu_ms") }
+        assertEquals(0L, cpu.first())
+        assertTrue(cpu.zipWithNext().all { (first, second) -> second >= first })
+    }
     private fun proof(row: JSONObject) {
         assertEquals(BuildConfig.INTERNAL_RUNTIME_SOURCE, row.getString("source_commit"))
         assertTrue(row.getBoolean("death_confirmed")); assertTrue(row.getBoolean("canary_intact"))
@@ -76,6 +105,7 @@ class MainIsolatedAnalyzerTest {
         assertNull(format.videoCodec); assertEquals("mp4a.40.2", format.audioCodec)
         val completed = rows(); assertEquals(before + 1, completed.size); val row = completed.last(); proof(row)
         assertEquals(0, row.getInt("error")); assertEquals(1, row.getLong("python_calls")); assertEquals("x86_64", row.getString("machine"))
+        checkPreparationCpu(row.getString("id"), completed = true)
         val direct = graph.sourceAnalyzer.analyze("https://raw.githubusercontent.com/aslanprp09-source/TheKaiN-Video/11fa103624275958f089d9566c7722fc64133094/rewrite/android/app/src/androidTest/assets/owned-sample.mp4")
         assertEquals(1, direct.variants.size); assertTrue(direct.variants.single().downloadAllowed); assertEquals(2428L, direct.variants.single().bytes)
         assertEquals(completed.size, rows().size) // Direct path never silently invokes Python.
@@ -137,6 +167,7 @@ class MainIsolatedAnalyzerTest {
             op.outcomeSignal().get(5, TimeUnit.SECONDS)
         } finally { runtime.close() }
         assertEquals(RuntimeResult.CANCELED, outcome.result.error); assertTrue(outcome.deathConfirmed); assertFalse(outcome.pythonEntered)
+        checkPreparationCpu(outcome.result.id, completed = false)
         assertFalse(File(context.filesDir, "isolated-pending.json").exists())
         IsolatedSourceAnalyzer(context, policy).analyze("$origin/page"); val fresh = rows().last(); proof(fresh)
         save("early", JSONObject().put("verified_asset_cancel", true).put("temporary_files", 0).put("actual_error", outcome.result.error)

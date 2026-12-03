@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from rewrite.experiments.android_native.source_failure_diagnostics import LEGACY_STAGES, PREPARATION_STAGES, STAGES, correlate, rows
+from rewrite.experiments.android_native.source_failure_diagnostics import (
+    LEGACY_STAGES, PREPARATION_STAGES, RESOURCE_DETAIL_STAGES, STAGES, correlate, rows,
+)
 
 
 class SourceFailureDiagnosticsTest(unittest.TestCase):
@@ -56,7 +58,84 @@ class SourceFailureDiagnosticsTest(unittest.TestCase):
         timeline['events'][1:1] = preparation
         with self.assertRaisesRegex(ValueError, 'TIMELINE_EVENT'):
             correlate([source], [runtime], 'e'*40)
-        timeline['limit'] = len(STAGES)
-        result = correlate([source], [runtime], 'e'*40)[0]
-        self.assertEqual(result['source_timeline'][1:1+len(preparation)], preparation)
-        self.assertFalse(result['grants_acceptance'])
+        for limit in (len(RESOURCE_DETAIL_STAGES), len(STAGES)):
+            with self.subTest(limit=limit):
+                timeline['limit'] = limit
+                result = correlate([source], [runtime], 'e'*40)[0]
+                self.assertEqual(result['source_timeline'][1:1+len(preparation)], preparation)
+                self.assertFalse(result['grants_acceptance'])
+
+    def test_preparation_cpu_samples_are_optional_and_whitelisted(self):
+        source, runtime = self.fixture()
+        timeline = runtime['source_timeline']
+        for final_phase in ('RESOURCES_READY', 'PREPARATION_INTERRUPTED'):
+            with self.subTest(final_phase=final_phase):
+                phases = ('SUBMITTED', 'PREPARATION_STARTED', 'GUARD_READY', 'RESOURCE_INVENTORY_READ',
+                          'RESOURCE_ZIP_ENTRIES_WRITTEN', 'RESOURCE_ZIP_FINALIZED',
+                          'RESOURCE_ZIP_DIGEST_READY', final_phase, 'RETIRING', 'COMPLETED')
+                samples = (None, 0, 2, None, 2, 5, 7, 9, None, None)
+                events = []
+                for index, (phase, cpu_ms) in enumerate(zip(phases, samples)):
+                    event = dict(phase=phase, elapsed_ms=100+index*10, wall_ms=1000+index*10)
+                    if cpu_ms is not None:
+                        event['preparation_cpu_ms'] = cpu_ms
+                    events.append(event)
+                timeline['events'] = [dict(event, secret='fixture-secret') for event in events]
+                result, = correlate([source], [runtime], 'e'*40)
+                self.assertEqual(result['source_timeline'], events)
+                self.assertFalse(result['grants_acceptance'])
+                self.assertNotIn('fixture-secret', json.dumps(result))
+
+    def test_invalid_preparation_cpu_samples_are_rejected(self):
+        source, runtime = self.fixture()
+        timeline = runtime['source_timeline']
+        timeline['events'][1:1] = [
+            dict(phase='PREPARATION_STARTED', elapsed_ms=110, wall_ms=1010, preparation_cpu_ms=0),
+            dict(phase='RESOURCES_READY', elapsed_ms=115, wall_ms=1015, preparation_cpu_ms=2),
+        ]
+        for bad_sample in (-1, True, 1.5, '2', None, 1 << 63):
+            with self.subTest(sample=bad_sample), self.assertRaisesRegex(ValueError, 'TIMELINE_PREPARATION_CPU'):
+                invalid = deepcopy(runtime)
+                invalid['source_timeline']['events'][2]['preparation_cpu_ms'] = bad_sample
+                correlate([source], [invalid], 'e'*40)
+
+        for index, phase, cpu_ms in ((1, 'PREPARATION_STARTED', 1), (2, 'NETWORK_CLIENT_CREATED', 2),
+                                     (0, 'SUBMITTED', 0)):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, 'TIMELINE_PREPARATION_CPU'):
+                invalid = deepcopy(runtime)
+                invalid['source_timeline']['events'][index].update(phase=phase, preparation_cpu_ms=cpu_ms)
+                correlate([source], [invalid], 'e'*40)
+
+        for limit in (len(LEGACY_STAGES), len(RESOURCE_DETAIL_STAGES)):
+            with self.subTest(old_limit=limit), self.assertRaisesRegex(ValueError, 'TIMELINE_PREPARATION_CPU'):
+                invalid = deepcopy(runtime)
+                invalid['source_timeline']['limit'] = limit
+                correlate([source], [invalid], 'e'*40)
+
+        timeline['events'].insert(2, dict(phase='GUARD_READY', elapsed_ms=112, wall_ms=1012, preparation_cpu_ms=3))
+        with self.assertRaisesRegex(ValueError, 'TIMELINE_PREPARATION_CPU'):
+            correlate([source], [runtime], 'e'*40)
+
+    def test_interrupted_preparation_cannot_also_have_ready_resources(self):
+        source, runtime = self.fixture()
+        timeline = runtime['source_timeline']
+        timeline['events'][1:1] = [
+            dict(phase='PREPARATION_INTERRUPTED', elapsed_ms=110, wall_ms=1010),
+            dict(phase='RESOURCES_READY', elapsed_ms=115, wall_ms=1015),
+        ]
+        with self.assertRaisesRegex(ValueError, 'TIMELINE_EVENT'):
+            correlate([source], [runtime], 'e'*40)
+        timeline['events'].pop(2)
+        timeline['limit'] = len(RESOURCE_DETAIL_STAGES)
+        with self.assertRaisesRegex(ValueError, 'TIMELINE_EVENT'):
+            correlate([source], [runtime], 'e'*40)
+
+    def test_exact_operation_selection_can_find_an_older_row_and_rejects_ambiguity(self):
+        source, runtime = self.fixture()
+        other_sources = [dict(source, id=f'{index:036x}') for index in range(7)]
+        result, = correlate([source, *other_sources], [runtime], 'e'*40, operation_id=source['id'])
+        self.assertEqual(result['id'], source['id'])
+        with self.assertRaisesRegex(ValueError, 'SOURCE_OPERATION_IDENTITY'):
+            correlate(other_sources, [runtime], 'e'*40, operation_id=source['id'])
+        with self.assertRaisesRegex(ValueError, 'SOURCE_OPERATION_IDENTITY'):
+            correlate([source, *other_sources, deepcopy(source)], [runtime], 'e'*40, operation_id=source['id'])
