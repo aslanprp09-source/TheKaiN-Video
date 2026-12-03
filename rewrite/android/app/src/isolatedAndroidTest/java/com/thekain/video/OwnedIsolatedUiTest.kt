@@ -1,10 +1,12 @@
 package com.thekain.video
+import android.os.Build
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import com.thekain.video.presentation.MainViewModel
+import com.thekain.video.presentation.SourceAnalysisIndicatorExperiment
 import com.thekain.video.presentation.localized
 import com.thekain.video.source.SourceAnalyzerFactory
 import org.json.JSONObject
@@ -34,6 +36,13 @@ class OwnedIsolatedUiTest {
     }
     @Test fun realHomeAnalyzesOwnedPageAndKeepsUncheckedDownloadDisabled() {
         activityRule.scenario.onActivity { activity = it }
+        val indicator = InstrumentationRegistry.getArguments().getString("sourceAnalysisIndicator")
+        if (indicator != null) {
+            check(Build.VERSION.SDK_INT == 29 && (indicator == "animated" || indicator == "static")) {
+                "The indicator profile requires an animated or static variant on API 29"
+            }
+            SourceAnalysisIndicatorExperiment.content = { modifier -> ProfiledAnalysisIndicator(indicator, modifier) }
+        }
         try {
             UiWindowEvidence.await(activity, "isolated-owned-page")
             val input = requireNotNull(device.wait(Until.findObject(By.res("source_input")), 10_000))
@@ -72,6 +81,8 @@ class OwnedIsolatedUiTest {
                 if (journal.exists()) println("MAIN_SOURCE_LAST_PROOF " + journal.readLines().last { it.isNotBlank() })
             }
             throw failure
+        } finally {
+            SourceAnalysisIndicatorExperiment.content = null
         }
     }
 }

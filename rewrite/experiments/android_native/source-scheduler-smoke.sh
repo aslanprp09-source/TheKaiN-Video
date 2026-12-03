@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 evidence="${1:?Separate source scheduler evidence directory required}"
+indicator="${2:?Analysis indicator variant required}"
+case "$indicator" in
+  animated|static) ;;
+  *) exit 1 ;;
+esac
 mkdir -p "$evidence"
 status="$evidence/status.txt"
 serial="${ANDROID_SERIAL:-}"
@@ -11,8 +16,8 @@ test_class='com.thekain.video.OwnedIsolatedUiTest#realHomeAnalyzesOwnedPageAndKe
 session="thekain-source-scheduler-$BASHPID-$RANDOM"
 device_trace="/data/misc/perfetto-traces/$session.pftrace"
 config="$evidence/perfetto-config.pbtxt"
-printf 'diagnostic_only=true\ngrants_acceptance=false\nsource_sha=%s\nserial=%s\nmethod=%s\n' \
-  "${GITHUB_SHA:-unknown}" "$serial" "$test_class" > "$status"
+printf 'diagnostic_only=true\ngrants_acceptance=false\nsource_sha=%s\nserial=%s\nmethod=%s\nindicator=%s\n' \
+  "${GITHUB_SHA:-unknown}" "$serial" "$test_class" "$indicator" > "$status"
 
 adb_call() {
   local limit=$1
@@ -114,7 +119,8 @@ fi
 
 instrumentation_result=0
 logged instrumentation instrumentation.txt adb_call 54 shell am instrument -w -r \
-  -e class "$test_class" -e listener com.thekain.video.UiFailureListener "$runner" || instrumentation_result=$?
+  -e class "$test_class" -e sourceAnalysisIndicator "$indicator" \
+  -e listener com.thekain.video.UiFailureListener "$runner" || instrumentation_result=$?
 if [[ "$instrumentation_result" == 124 || "$instrumentation_result" == 137 ]]; then
   printf 'instrumentation_report=COMMAND_TIMEOUT\n' >> "$status"
 elif grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/instrumentation.txt"; then
