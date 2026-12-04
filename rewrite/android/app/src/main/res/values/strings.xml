@@ -80,7 +80,7 @@
     <string name="video">Видео</string>
     <string name="audio_only">Только аудио</string>
     <string name="single_format_reason">Источник предоставляет один файл. Качество не преобразуется.</string>
-    <string name="actual_formats_hint">Только файлы, найденные на этой странице. Разрешение и длительность не определены.</string>
+    <string name="actual_formats_hint">Только файлы, найденные на этой странице.</string>
     <string name="destination_public">Downloads / TheKaiN Video</string>
     <string name="destination_private">Папка приложения / Downloads</string>
     <string name="source_poster">Предпросмотр источника</string>

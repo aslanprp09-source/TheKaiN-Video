@@ -80,7 +80,7 @@
     <string name="video">Video</string>
     <string name="audio_only">Audio only</string>
     <string name="single_format_reason">The source provides one file. Quality is not converted.</string>
-    <string name="actual_formats_hint">Only files found on this page. Resolution and duration are unknown.</string>
+    <string name="actual_formats_hint">Only files found on this page.</string>
     <string name="destination_public">Downloads / TheKaiN Video</string>
     <string name="destination_private">App folder / Downloads</string>
     <string name="source_poster">Source preview</string>
