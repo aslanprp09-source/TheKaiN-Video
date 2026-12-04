@@ -45,6 +45,7 @@ public final class ControlledHttpsBroker {
     private final Limits limits;
     private final SSLSocketFactory fixtureTls;
     private final X509TrustManager fixtureTrust;
+    private final Runnable fixtureAfterResponseHeaders,fixtureBeforeSocketClose;
     public ControlledHttpsBroker(Set<String> origins,Limits limits) throws BrokerFailure {
         this(new PublicHttpsPolicy(origins),limits);
     }
@@ -53,8 +54,19 @@ public final class ControlledHttpsBroker {
     }
     // Only instrumentation in this package can select an owned loopback scope/CA.
     ControlledHttpsBroker(PublicHttpsPolicy policy,Resolver resolver,Limits limits,SSLSocketFactory tls,X509TrustManager trust) {
+        this(policy,resolver,limits,tls,trust,null,null);
+    }
+    private ControlledHttpsBroker(PublicHttpsPolicy policy,Resolver resolver,Limits limits,SSLSocketFactory tls,
+            X509TrustManager trust,Runnable fixtureAfterResponseHeaders,Runnable fixtureBeforeSocketClose) {
         if(policy==null || resolver==null || limits==null || (tls==null)!=(trust==null))throw new IllegalArgumentException("BROKER_CONFIG");
         this.policy=policy;this.resolver=resolver;this.limits=limits;fixtureTls=tls;fixtureTrust=trust;
+        this.fixtureAfterResponseHeaders=fixtureAfterResponseHeaders;this.fixtureBeforeSocketClose=fixtureBeforeSocketClose;
+    }
+    // Loopback TLS instrumentation only. Observe header receipt and pause before the socket lock.
+    static ControlledHttpsBroker fixtureWithRequestObservers(String origin,InetAddress loopback,Limits limits,
+            SSLSocketFactory tls,X509TrustManager trust,Runnable afterResponseHeaders,Runnable beforeSocketClose) throws BrokerFailure {
+        return new ControlledHttpsBroker(PublicHttpsPolicy.fixture(origin,loopback),host->Collections.singletonList(loopback),
+            limits,Objects.requireNonNull(tls),Objects.requireNonNull(trust),Objects.requireNonNull(afterResponseHeaders),Objects.requireNonNull(beforeSocketClose));
     }
     public Operation operation() {return new Operation(SystemClock.elapsedRealtime()+limits.timeoutMs);}
     public Operation operationUntil(long absoluteDeadline) throws BrokerFailure {
@@ -97,6 +109,9 @@ public final class ControlledHttpsBroker {
             synchronized(this) {canceled.set(true);}
             Call current=call.get();if(current!=null)current.cancel();
             Lookup value=lookup;if(value!=null)value.interruptIfActive();
+            closeOwnedSockets();
+        }
+        private void closeOwnedSockets() {
             Socket[] owned;synchronized(sockets) {owned=sockets.toArray(new Socket[0]);}
             for(Socket socket:owned)try {socket.close();}catch(IOException ignored) { }
         }
@@ -170,7 +185,9 @@ public final class ControlledHttpsBroker {
                         .header("Accept-Encoding","identity").header("Connection","close").build());
                     call.set(current);Response response=null;
                     try {
-                        remaining();response=current.execute();remaining();
+                        remaining();response=current.execute();
+                        if(fixtureAfterResponseHeaders!=null)fixtureAfterResponseHeaders.run();
+                        remaining();
                         if(response.headers().byteCount()>limits.headerBytes)throw new BrokerFailure(HEADER_LIMIT);
                         int status=response.code();
                         if(status==301 || status==302 || status==303 || status==307 || status==308) {
@@ -217,8 +234,13 @@ public final class ControlledHttpsBroker {
                     catch(InterruptedIOException timeout) {remaining();throw new BrokerFailure(TIMEOUT);}
                     catch(IOException network) {remaining();throw new BrokerFailure(NETWORK_LOST);}
                     finally {
-                        // Cancel before close: no hidden drain of a redirect/oversized response body.
-                        current.cancel();if(response!=null)response.close();client.connectionPool().evictAll();call.compareAndSet(current,null);
+                        // A concurrent cancel may have set the library's flag before it closed the socket.
+                        // Retire our raw sockets before closing a response that could drain unread data.
+                        current.cancel();
+                        closeOwnedSockets();
+                        if(response!=null)response.close();
+                        client.connectionPool().evictAll();
+                        call.compareAndSet(current,null);
                     }
                 }
             }catch(SecurityException denied) {throw new BrokerFailure(ADDRESS_DENIED);}
@@ -236,7 +258,10 @@ public final class ControlledHttpsBroker {
                     }catch(IOException rejected) {close();throw rejected;}
                 }
                 @Override public void connect(SocketAddress endpoint) throws IOException {connect(endpoint,Math.min(3000,remaining()));}
-                @Override public synchronized void close() throws IOException {try {super.close();}finally {sockets.remove(this);}}
+                @Override public void close() throws IOException {
+                    if(fixtureBeforeSocketClose!=null)fixtureBeforeSocketClose.run();
+                    synchronized(this) {super.close();sockets.remove(this);}
+                }
             };}
             @Override public Socket createSocket(String host,int port) throws IOException {throw new BrokerFailure(ADDRESS_DENIED);}
             @Override public Socket createSocket(String host,int port,InetAddress local,int localPort) throws IOException {throw new BrokerFailure(ADDRESS_DENIED);}
