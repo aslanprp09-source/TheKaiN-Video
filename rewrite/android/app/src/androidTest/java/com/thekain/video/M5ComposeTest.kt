@@ -12,7 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
@@ -27,6 +30,8 @@ import androidx.test.uiautomator.Until
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.thekain.video.domain.TransferState
 import com.thekain.video.presentation.*
+import com.thekain.video.source.AnalysisError
+import java.io.File
 import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Rule
@@ -52,6 +57,7 @@ class M5ComposeTest {
             TheKaiNTheme(state.value.settings) {
                 MainScreen(state.value, UiActions(
                     edit = { state.value = state.value.copy(home = HomeState(draft = it)) },
+                    cancelAnalysis = { state.value = state.value.copy(home = HomeState(draft = state.value.home.draft)) },
                     paste = { pasted++; state.value = state.value.copy(home = HomeState(draft = "https://owned.example/owned.mp4")) },
                     navigate = { page -> if (page == Page.SETTINGS) parent = state.value.page; state.value = state.value.copy(page = page) },
                     back = { state.value = state.value.copy(page = if (state.value.page == Page.SETTINGS) parent else Page.HOME) },
@@ -229,8 +235,39 @@ class M5ComposeTest {
     }
 
     @Test fun analysisTimeoutShowsActionableErrorAndOnlyAllowsReanalysis() {
-        start(ScreenState(home = HomeState(draft = "https://owned.example/page", phase = AnalysisPhase.ERROR,
-            analysisError = com.thekain.video.source.AnalysisError.TIMEOUT)))
+        val draft = "https://owned.example/page"
+        start(ScreenState(home = HomeState(draft = draft, phase = AnalysisPhase.ANALYZING)))
+        val isApi29 = Build.VERSION.SDK_INT == 29
+        val progressTag = if (isApi29) "analysis_progress_static" else "analysis_progress_animated"
+        val otherProgressTag = if (isApi29) "analysis_progress_animated" else "analysis_progress_static"
+        val progress = compose.onNodeWithTag(progressTag, useUnmergedTree = true)
+        val analyzing = compose.onNodeWithText(compose.activity.localized("ru").getString(R.string.analyzing),
+            useUnmergedTree = true)
+        compose.onNodeWithTag("home_content", useUnmergedTree = true).performScrollToNode(hasTestTag(progressTag))
+        progress.assertIsDisplayed().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate))
+        compose.onNodeWithTag(otherProgressTag, useUnmergedTree = true).assertDoesNotExist()
+        analyzing.assertIsDisplayed().assert(hasAnyAncestor(SemanticsMatcher.expectValue(
+            SemanticsProperties.LiveRegion, LiveRegionMode.Polite)))
+        val cancel = compose.onNodeWithTag("cancel_analysis").assertIsDisplayed().assertIsEnabled()
+        if (isApi29) {
+            UiWindowEvidence.await(compose.activity, "home-analyzing-screenshot")
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val evidence = File(instrumentation.targetContext.filesDir, "analysis-progress-evidence")
+            assertTrue(evidence.isDirectory || evidence.mkdirs())
+            assertTrue(UiDevice.getInstance(instrumentation).takeScreenshot(File(evidence, "home-analyzing.png")))
+        }
+        cancel.performClick()
+        compose.runOnIdle { assertEquals(HomeState(draft = draft), state.value.home) }
+        progress.assertDoesNotExist()
+        analyzing.assertDoesNotExist()
+        cancel.assertDoesNotExist()
+        compose.onNodeWithTag("analyze_button").assertIsEnabled()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(home = HomeState(draft = draft, phase = AnalysisPhase.ERROR,
+                analysisError = AnalysisError.TIMEOUT))
+        }
         val text = compose.activity.localized("ru").getString(R.string.error_timeout)
         compose.onNodeWithText(text).assertIsDisplayed()
         compose.onNodeWithTag("download_button").assertDoesNotExist()
