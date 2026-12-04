@@ -386,6 +386,20 @@ jobs:
         run: |
           gradle --no-daemon :app:installDebug :app:installDebugAndroidTest
           bash tools/direct-reliability-smoke.sh "$RUNNER_TEMP/removal-runtime/direct-reliability"
+      - name: Verify Android 10 Home analysis progress and cancellation
+        if: matrix.api == 29
+        run: |
+          set -Eeuo pipefail
+          evidence="$RUNNER_TEMP/removal-runtime/analysis-progress"
+          mkdir -p "$evidence"
+          timeout 90 adb -s "$ANDROID_SERIAL" shell am instrument -w -r \
+            -e class 'com.thekain.video.M5ComposeTest#analysisTimeoutShowsActionableErrorAndOnlyAllowsReanalysis' \
+            -e listener com.thekain.video.UiFailureListener \
+            com.thekain.video.rebuild.test/androidx.test.runner.AndroidJUnitRunner | tee "$evidence/instrumentation.txt"
+          grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/instrumentation.txt"
+          timeout 10 adb -s "$ANDROID_SERIAL" exec-out run-as com.thekain.video.rebuild \
+            cat files/analysis-progress-evidence/home-analyzing.png > "$evidence/home-analyzing.png"
+          test -s "$evidence/home-analyzing.png"
       - name: Save runtime identity and crash evidence
         if: always()
         run: |

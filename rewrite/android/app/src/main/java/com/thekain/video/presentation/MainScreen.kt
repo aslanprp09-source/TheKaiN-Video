@@ -176,7 +176,8 @@ data class UiActions(
             }
             if (home.phase == AnalysisPhase.ANALYZING) item {
                 Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.analyzing))
+                    SourceAnalysisProgress(Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.analyzing))
                 }
             }
             home.analysisError?.let { error -> item { ErrorMessage(stringResource(error.label())) } }
