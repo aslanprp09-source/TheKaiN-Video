@@ -132,3 +132,37 @@ for that operation. The difference includes scheduler delays, I/O and
 other waits. These counters alone cannot distinguish them. The
 existing 30-second analysis deadline and resource verification apply to
 each observation. Issue #61 tracks the remaining latency investigation.
+
+## API 29 scheduler capture
+
+After the normal native run has finished and saved its evidence, a disposable
+API 29 guest can capture separate Perfetto traces of the existing owned-source
+Home test. Each profile starts a fresh app process. The driver keeps the original
+test exit status and gives the captures a bounded window. CI saves each trace,
+instrumentation result, exact configuration and copied journals under
+`source-scheduler/`.
+
+The comparison on `be3b04c` used the original system animation scale, then
+zero, then the original scale restored. Under the restored and initial scale,
+preparation took 4.995 and 5.159 seconds. It took 1.007 seconds at scale zero.
+The system setting applies to multiple animations. [The three captures and journals](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/47065225387/artifacts/15700781402)
+
+The indicator comparison keeps the app and test APKs, guest and all three
+system animation scales fixed. The same test renders the original Home analysis
+indicator, a stationary indeterminate indicator, then the original again.
+The override is supplied by instrumentation only to the internal debug build.
+The comparison reads the animation scales before and after each capture. It
+requires the same values throughout and a positive or unset animator scale.
+The test marker `TheKaiN indicator animated` or `TheKaiN indicator static`
+starts when Compose places the indicator and closes when it leaves composition.
+Use that slice in the source owner's process to check that the intended
+indicator was present during preparation.
+
+In the trace, find the closed `TheKaiN prepare <UUID>` slice on the preparation
+thread of `com.thekain.video.rebuild`. Match its operation ID and owner PID
+against the captured runtime and source journals. Clip scheduler state durations
+to that slice. `Running` is scheduled execution, `R` and `R+` are runnable
+intervals and other states describe the recorded waits. Report missing intervals
+and trace loss with the result. A sleeping or uninterruptible thread state
+alone does not identify an I/O wait. The separate capture includes tracing
+overhead and uses the existing 30-second analysis budget.
