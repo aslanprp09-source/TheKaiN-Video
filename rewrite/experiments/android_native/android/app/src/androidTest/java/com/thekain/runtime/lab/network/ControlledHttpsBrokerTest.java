@@ -17,6 +17,8 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.SSLSocketFactory;
 import static org.junit.Assert.*;
 import static com.thekain.runtime.lab.network.BrokerFailure.Code.*;
 
@@ -167,8 +169,90 @@ public final class ControlledHttpsBrokerTest {
         }
     }
 
+    private static SSLSocketFactory tlsWithBrokerOwnedRawSocket(SSLSocketFactory delegate) {
+        return new SSLSocketFactory() {
+            @Override public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
+            @Override public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+            @Override public Socket createSocket(Socket raw, String host, int port, boolean autoClose) throws IOException {
+                // Keep ownership of the raw socket with the broker when the TLS layer closes.
+                return delegate.createSocket(raw, host, port, false);
+            }
+            @Override public Socket createSocket(String host, int port) throws IOException {
+                throw new IOException("FIXTURE_LAYERED_SOCKET_REQUIRED");
+            }
+            @Override public Socket createSocket(InetAddress host, int port) throws IOException {
+                throw new IOException("FIXTURE_LAYERED_SOCKET_REQUIRED");
+            }
+            @Override public Socket createSocket(String host, int port, InetAddress local, int localPort) throws IOException {
+                throw new IOException("FIXTURE_LAYERED_SOCKET_REQUIRED");
+            }
+            @Override public Socket createSocket(InetAddress host, int port, InetAddress local, int localPort) throws IOException {
+                throw new IOException("FIXTURE_LAYERED_SOCKET_REQUIRED");
+            }
+        };
+    }
+
+    private JSONObject checkConcurrentSocketRetirement(ExecutorService callers) throws Exception {
+        int deadlineMs = 1000;
+        CountDownLatch headersReceived = new CountDownLatch(1);
+        CountDownLatch closeEntered = new CountDownLatch(1);
+        CountDownLatch releaseClose = new CountDownLatch(1);
+        AtomicReference<Thread> cancelThread = new AtomicReference<>();
+        ControlledHttpsBroker.Limits limits = new ControlledHttpsBroker.Limits(deadlineMs, 12, 1024, 2048, 1024, 2);
+        ControlledHttpsBroker broker = ControlledHttpsBroker.fixtureWithRequestObservers(origin, loopback, limits,
+            tlsWithBrokerOwnedRawSocket(trust.sslSocketFactory()), trust.trustManager(), headersReceived::countDown, () -> {
+                if (Thread.currentThread() != cancelThread.get() || closeEntered.getCount() == 0) return;
+                // Hold the first caller before it closes the raw socket. The fetching thread
+                // must retire its own network work even while that caller is paused.
+                closeEntered.countDown();
+                try {
+                    assertTrue("First raw socket close was never released", releaseClose.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("First raw socket close was interrupted", interrupted);
+                }
+            });
+        server.enqueue(new MockResponse().setBody("delayed").setBodyDelay(3, TimeUnit.SECONDS));
+        try (ControlledHttpsBroker.Operation op = broker.operation()) {
+            Future<JSONObject> fetch = callers.submit(() -> {
+                long before = SystemClock.elapsedRealtime();
+                fails(CANCELED, () -> op.fetch(origin + "/concurrent-close", "GET"));
+                long fetchMs = SystemClock.elapsedRealtime() - before;
+                long payloadBytes = op.payloadBytesRead();
+                boolean quiescent = op.isQuiescent();
+                assertEquals("Fetch returned before the cancel caller entered raw close", 0, closeEntered.getCount());
+                assertEquals("Concurrent cancellation consumed payload bytes", 0, payloadBytes);
+                assertTrue("Fetch returned with owned network work while the cancel caller was paused", quiescent);
+                assertEquals(1, op.requestCount());
+                assertEquals(1, op.connectionAttempts());
+                return new JSONObject().put("deadline_ms", deadlineMs).put("result", CANCELED.name())
+                    .put("fetch_elapsed_ms", fetchMs).put("payload_bytes", payloadBytes)
+                    .put("quiescent_at_return", quiescent);
+            });
+            RecordedRequest request = server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull("Loopback TLS cancellation request was not received", request);
+            assertNotNull("Cancellation fixture did not use TLS", request.getHandshake());
+            assertEquals("/concurrent-close", request.getPath());
+            assertTrue("Client did not receive response headers before cancellation", headersReceived.await(2, TimeUnit.SECONDS));
+            Future<?> cancel = callers.submit(() -> {
+                cancelThread.set(Thread.currentThread());
+                op.close();
+            });
+            try {
+                assertTrue("Cancel caller did not reach the raw socket close", closeEntered.await(2, TimeUnit.SECONDS));
+                JSONObject observation = fetch.get(BODY_RETURN_BOUND_MS, TimeUnit.MILLISECONDS);
+                assertFalse("Cancel caller already returned", cancel.isDone());
+                return observation.put("headers_received_before_cancel", true).put("cancel_caller_paused_at_return", true);
+            } finally {
+                releaseClose.countDown();
+                cancel.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     @Test public void cancelDeadlineAndStuckDnsHaveBoundedActualQuiescence() throws Exception {
         ExecutorService callers=Executors.newFixedThreadPool(2);
+        JSONObject concurrentRetirement;
         try {
             server.enqueue(new MockResponse().setBody("delayed").setBodyDelay(3,TimeUnit.SECONDS));
             try(ControlledHttpsBroker.Operation op=fixture(ordinary).operation()) {
@@ -176,6 +260,7 @@ public final class ControlledHttpsBrokerTest {
                 Thread.sleep(100);long before=SystemClock.elapsedRealtime();op.close();failedFuture(result,CANCELED);
                 assertTrue(SystemClock.elapsedRealtime()-before<1500);assertTrue(op.isQuiescent());assertEquals(0,op.payloadBytesRead());
             }
+            concurrentRetirement = checkConcurrentSocketRetirement(callers);
             checkDelayedBodyDeadline();
             for(boolean cancel:new boolean[]{true,false}) {
                 CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
@@ -208,7 +293,8 @@ public final class ControlledHttpsBrokerTest {
             }
         } finally {callers.shutdownNow();assertTrue(callers.awaitTermination(5,TimeUnit.SECONDS));}
         record("cancellation",new JSONObject().put("fixture_only",true).put("body_cancel",true).put("dns_cancel",true)
-            .put("dns_deadline",true).put("late_result_refused",true).put("dns_threads_bounded",2).put("actual_quiescence_checked",true));
+            .put("dns_deadline",true).put("late_result_refused",true).put("dns_threads_bounded",2).put("actual_quiescence_checked",true)
+            .put("concurrent_socket_retirement",concurrentRetirement));
     }
     @Test public void requestHeaderBodyAndAggregateLimitsAreEnforcedWithoutCredentials() throws Exception {
         ControlledHttpsBroker.Limits small=new ControlledHttpsBroker.Limits(10000,12,64,96,1024,2);

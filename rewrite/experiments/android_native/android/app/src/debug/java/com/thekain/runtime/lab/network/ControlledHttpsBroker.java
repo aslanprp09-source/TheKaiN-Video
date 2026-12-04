@@ -45,13 +45,28 @@ public final class ControlledHttpsBroker {
     private final Limits limits;
     private final SSLSocketFactory fixtureTls;
     private final X509TrustManager fixtureTrust;
+    private final Runnable fixtureAfterResponseHeaders,fixtureBeforeSocketClose;
     public ControlledHttpsBroker(Set<String> origins,Limits limits) throws BrokerFailure {
-        this(new PublicHttpsPolicy(origins),host->Arrays.asList(InetAddress.getAllByName(host)),limits,null,null);
+        this(new PublicHttpsPolicy(origins),limits);
+    }
+    ControlledHttpsBroker(PublicHttpsPolicy policy,Limits limits) {
+        this(policy,host->Arrays.asList(InetAddress.getAllByName(host)),limits,null,null);
     }
     // Only instrumentation in this package can select an owned loopback scope/CA.
     ControlledHttpsBroker(PublicHttpsPolicy policy,Resolver resolver,Limits limits,SSLSocketFactory tls,X509TrustManager trust) {
+        this(policy,resolver,limits,tls,trust,null,null);
+    }
+    private ControlledHttpsBroker(PublicHttpsPolicy policy,Resolver resolver,Limits limits,SSLSocketFactory tls,
+            X509TrustManager trust,Runnable fixtureAfterResponseHeaders,Runnable fixtureBeforeSocketClose) {
         if(policy==null || resolver==null || limits==null || (tls==null)!=(trust==null))throw new IllegalArgumentException("BROKER_CONFIG");
         this.policy=policy;this.resolver=resolver;this.limits=limits;fixtureTls=tls;fixtureTrust=trust;
+        this.fixtureAfterResponseHeaders=fixtureAfterResponseHeaders;this.fixtureBeforeSocketClose=fixtureBeforeSocketClose;
+    }
+    // Loopback TLS instrumentation only. Observe header receipt and pause before the socket lock.
+    static ControlledHttpsBroker fixtureWithRequestObservers(String origin,InetAddress loopback,Limits limits,
+            SSLSocketFactory tls,X509TrustManager trust,Runnable afterResponseHeaders,Runnable beforeSocketClose) throws BrokerFailure {
+        return new ControlledHttpsBroker(PublicHttpsPolicy.fixture(origin,loopback),host->Collections.singletonList(loopback),
+            limits,Objects.requireNonNull(tls),Objects.requireNonNull(trust),Objects.requireNonNull(afterResponseHeaders),Objects.requireNonNull(beforeSocketClose));
     }
     public Operation operation() {return new Operation(SystemClock.elapsedRealtime()+limits.timeoutMs);}
     public Operation operationUntil(long absoluteDeadline) throws BrokerFailure {
@@ -94,6 +109,9 @@ public final class ControlledHttpsBroker {
             synchronized(this) {canceled.set(true);}
             Call current=call.get();if(current!=null)current.cancel();
             Lookup value=lookup;if(value!=null)value.interruptIfActive();
+            closeOwnedSockets();
+        }
+        private void closeOwnedSockets() {
             Socket[] owned;synchronized(sockets) {owned=sockets.toArray(new Socket[0]);}
             for(Socket socket:owned)try {socket.close();}catch(IOException ignored) { }
         }
@@ -142,13 +160,16 @@ public final class ControlledHttpsBroker {
                 String address=input;int redirects=0;
                 while(true) {
                     remaining();if(requests>=limits.requests)throw new BrokerFailure(REQUEST_LIMIT);requests++;
-                    PublicHttpsPolicy.Target target=policy.target(address);
-                    PublicHttpsPolicy.Pin pin=resolve(target);remaining();
+                    PublicHttpsPolicy.Target target=policy.requestTarget(address);
                     HttpUrl url;
                     try {url=HttpUrl.get(target.uri.toASCIIString());}catch(IllegalArgumentException invalid) {throw new BrokerFailure(INVALID_URL);}
                     if(!url.scheme().equals("https") || !url.username().isEmpty() || !url.password().isEmpty() || url.port()!=target.port)
                         throw new BrokerFailure(INVALID_URL);
                     if(target.literal==null && !url.host().equals(target.host))throw new BrokerFailure(INVALID_URL);
+                    // OkHttp can normalize an URL (for example, dot segments). Exact grants
+                    // allow only the approved URL as it will actually be requested.
+                    if(policy.exactRequestsOnly() && !address.equals(url.toString()))throw new BrokerFailure(OUT_OF_SCOPE);
+                    PublicHttpsPolicy.Pin pin=resolve(target);remaining();
                     OkHttpClient.Builder builder=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
                         .authenticator(okhttp3.Authenticator.NONE).proxyAuthenticator(okhttp3.Authenticator.NONE).cache(null)
                         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
@@ -164,13 +185,14 @@ public final class ControlledHttpsBroker {
                         .header("Accept-Encoding","identity").header("Connection","close").build());
                     call.set(current);Response response=null;
                     try {
-                        remaining();response=current.execute();remaining();
+                        remaining();response=current.execute();
+                        if(fixtureAfterResponseHeaders!=null)fixtureAfterResponseHeaders.run();
+                        remaining();
                         if(response.headers().byteCount()>limits.headerBytes)throw new BrokerFailure(HEADER_LIMIT);
                         int status=response.code();
                         if(status==301 || status==302 || status==303 || status==307 || status==308) {
-                            // D1 grants one immutable progressive URL. Do not widen that grant by
-                            // following even a same-origin redirect. Analysis redirect rules stay unchanged.
-                            if(pipe!=null)throw new BrokerFailure(OUT_OF_SCOPE);
+                            // Transfer and exact-public analysis grants end at the approved URL.
+                            if(pipe!=null || policy.exactRequestsOnly())throw new BrokerFailure(OUT_OF_SCOPE);
                             String location=response.header("Location");
                             if(location==null || location.length()>2048)throw new BrokerFailure(INVALID_URL);
                             if(redirects++>=limits.redirects)throw new BrokerFailure(REQUEST_LIMIT);
@@ -212,8 +234,13 @@ public final class ControlledHttpsBroker {
                     catch(InterruptedIOException timeout) {remaining();throw new BrokerFailure(TIMEOUT);}
                     catch(IOException network) {remaining();throw new BrokerFailure(NETWORK_LOST);}
                     finally {
-                        // Cancel before close: no hidden drain of a redirect/oversized response body.
-                        current.cancel();if(response!=null)response.close();client.connectionPool().evictAll();call.compareAndSet(current,null);
+                        // A concurrent cancel may have set the library's flag before it closed the socket.
+                        // Retire our raw sockets before closing a response that could drain unread data.
+                        current.cancel();
+                        closeOwnedSockets();
+                        if(response!=null)response.close();
+                        client.connectionPool().evictAll();
+                        call.compareAndSet(current,null);
                     }
                 }
             }catch(SecurityException denied) {throw new BrokerFailure(ADDRESS_DENIED);}
@@ -231,7 +258,10 @@ public final class ControlledHttpsBroker {
                     }catch(IOException rejected) {close();throw rejected;}
                 }
                 @Override public void connect(SocketAddress endpoint) throws IOException {connect(endpoint,Math.min(3000,remaining()));}
-                @Override public synchronized void close() throws IOException {try {super.close();}finally {sockets.remove(this);}}
+                @Override public void close() throws IOException {
+                    if(fixtureBeforeSocketClose!=null)fixtureBeforeSocketClose.run();
+                    synchronized(this) {super.close();sockets.remove(this);}
+                }
             };}
             @Override public Socket createSocket(String host,int port) throws IOException {throw new BrokerFailure(ADDRESS_DENIED);}
             @Override public Socket createSocket(String host,int port,InetAddress local,int localPort) throws IOException {throw new BrokerFailure(ADDRESS_DENIED);}

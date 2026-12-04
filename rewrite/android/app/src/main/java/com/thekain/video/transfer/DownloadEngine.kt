@@ -37,6 +37,11 @@ class DownloadEngine(
             throw RequestedStop()
     }
 
+    private suspend fun verifyPinnedFile(file: File, expected: VerifiedMedia) {
+        if (!file.isFile || file.length() != expected.bytes || file.inputStream().use { MediaVerifier.digest(it) } != expected)
+            throw TransferFailure(TransferError.VERIFY_FAILED)
+    }
+
     private suspend fun execute(id: String, observed: suspend (DownloadTask) -> Unit): EngineResult {
         suspend fun save(transform: (DownloadTask) -> DownloadTask): DownloadTask {
             val value = repository.change(id, transform)
@@ -51,8 +56,11 @@ class DownloadEngine(
         try {
             checkpoint(id)
             if (task.state == TransferState.RETRY_WAIT && task.eligibleAt > System.currentTimeMillis()) return EngineResult.RETRY
+            val expectedMedia = transfer.expectedMedia(task)
             val file = stage(task)
-            if (task.state != TransferState.PUBLISHING && !(task.outputUri != null && task.digest != null && task.verifiedBytes != null)) {
+            val reusingVerification = task.state == TransferState.PUBLISHING ||
+                task.outputUri != null && task.digest != null && task.verifiedBytes != null
+            if (!reusingVerification) {
                 if (task.state != TransferState.VERIFYING) {
                     // A bounded automatic retry of an unvalidated response starts from zero.
                     // Never append a different response to bytes lacking a strong validator.
@@ -73,6 +81,7 @@ class DownloadEngine(
                     checkpoint(id)
                     task = save { it.copy(state = TransferState.VERIFYING) }
                 }
+                if (expectedMedia != null) verifyPinnedFile(file, expectedMedia)
                 val media = verifier.verify(file, task.mime, task.total)
                 checkpoint(id)
                 task = save { it.copy(state = TransferState.PUBLISHING, verifiedBytes = media.bytes, digest = media.sha256) }
@@ -81,6 +90,12 @@ class DownloadEngine(
             }
             val media = VerifiedMedia(task.verifiedBytes ?: throw TransferFailure(TransferError.VERIFY_FAILED),
                 task.digest ?: throw TransferFailure(TransferError.VERIFY_FAILED))
+            if (expectedMedia != null) {
+                if (expectedMedia != media) throw TransferFailure(TransferError.VERIFY_FAILED)
+                // A recovered output can outlive its staging file. The publisher verifies its
+                // existing URI against the pinned digest before decoding or exposing it.
+                if (reusingVerification && file.exists()) verifyPinnedFile(file, expectedMedia)
+            }
             val uri = publisher.reserve(task)
             task = save { it.copy(outputUri = uri) }
             publisher.publish(task, file, uri, media)

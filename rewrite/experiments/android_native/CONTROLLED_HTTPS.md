@@ -76,6 +76,12 @@ copied; errors contain fixed codes and optional HTTP status, no URL/query/header
 raw network exception or chained cause. Responses are canceled before close to
 avoid hidden drain/reuse of rejected bodies.
 
+Every serial HTTP hop explicitly closes its tracked raw sockets after
+request cancellation and before response cleanup. Another thread may have
+started the library's cancellation sequence while its socket close is still
+pending. Socket tracking ends after successful close. The operation retains
+the existing resolver completion check.
+
 The system resolver may ignore thread interruption. Exactly two daemon lookup
 slots exist globally, with no queue. Exhaustion returns `DNS_BUSY`; a canceled or
 timed-out lookup cannot initiate a late connection. `isQuiescent()` remains false
@@ -151,6 +157,16 @@ return. The test takes these readings before recording evidence or closing
 the operation. The 300 ms operation deadline and the strict 1,500 ms return
 bound still apply, along with zero payload and immediate quiescence. The six
 original broker cases and their pass records remain the acceptance gate.
+
+On [#340 API 35](https://github.com/aslanprp09-source/TheKaiN-Video/actions/runs/47041270941/artifacts/15689207415),
+the delayed-body fetch returned `TIMEOUT` in 301 ms with zero payload and
+`quiescent_at_return=false`. The loopback TLS cancellation case now waits for
+the client to receive response headers before holding another thread at the
+start of raw socket close. The fixture keeps raw socket ownership with the
+broker when the TLS layer closes. It checks typed cancellation, zero payload
+and quiescence on the fetching thread before releasing the cancel caller.
+This controlled interleaving exercises explicit socket teardown. Issue #79
+retains the original Android observations.
 
 ## Remaining work and preserved blockers
 

@@ -76,6 +76,26 @@ public final class PolicyRegression {
   try {policy.pin(target,new ArrayList<InetAddress>());throw new AssertionError("Empty DNS accepted");}catch(BrokerFailure expected) {}
   try {policy.pin(target,Collections.nCopies(17,valid));throw new AssertionError("Huge DNS accepted");}catch(BrokerFailure expected) {}
   check(!target.toString().contains("token"));
+  String exactOrigin="https://mdn.github.io";
+  String lesson=exactOrigin+"/learning-area/html/multimedia-and-embedding/video-and-audio-content/";
+  String page=lesson+"multiple-video-formats.html", video=lesson+"rabbit320.mp4";
+  Set<String> exactOrigins=Collections.singleton(exactOrigin);
+  PublicHttpsPolicy exact=PublicHttpsPolicy.exactUrl(exactOrigins,page);
+  check(exact.exactRequestsOnly() && exact.requestTarget(page).uri.toString().equals(page));
+  check(exact.target(video).uri.toString().equals(video)); // Candidate metadata keeps origin scope.
+  for(String alias:new String[]{page+"?v=1",page+"#video",page+"/",video,
+    page.replace("mdn.github.io","MDN.github.io"),page.replace("mdn.github.io","mdn.github.io:443"),
+    page.replace("multiple-video","%6dultiple-video")}) {
+    try {exact.requestTarget(alias);throw new AssertionError("Alias accepted as exact request");}
+    catch(BrokerFailure expected) {check(expected.code==BrokerFailure.Code.OUT_OF_SCOPE);}
+  }
+  try {PublicHttpsPolicy.exactUrl(Collections.singleton("https://owned.example.org"),page);
+    throw new AssertionError("Cross-origin exact target accepted");}
+  catch(BrokerFailure expected) {check(expected.code==BrokerFailure.Code.OUT_OF_SCOPE);}
+  try {PublicHttpsPolicy.exactUrl(new HashSet<>(Arrays.asList(exactOrigin,"https://owned.example.org")),page);
+    throw new AssertionError("Multiple origins accepted for exact target");}
+  catch(BrokerFailure expected) {check(expected.code==BrokerFailure.Code.OUT_OF_SCOPE);}
+  check(!policy.exactRequestsOnly() && policy.requestTarget(target.uri.toString()).uri.equals(target.uri));
  }
 }
 '''

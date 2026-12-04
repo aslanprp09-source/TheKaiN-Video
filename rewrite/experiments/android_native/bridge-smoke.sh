@@ -109,3 +109,4 @@ collect
 python3 rewrite/experiments/android_native/bridge_report.py --evidence "$evidence" --source "$(git rev-parse HEAD)" --api "$api" --pages "$pages"
 bash rewrite/experiments/android_native/transfer-smoke.sh "$evidence" "$api" "$pages"
 bash rewrite/experiments/android_native/formats-smoke.sh "$evidence" "$api" "$pages"
+bash rewrite/experiments/android_native/external-source-smoke.sh "$evidence" "$api" "$pages"
