@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "version": "0.1.0-m6",
+  "production_ready": false,
+  "automatic_publication": false,
+  "gates": [
+    {
+      "id": "ci-signing-protection",
+      "status": "PASS",
+      "reason": "Protected run89 on reviewed rebuild commit 2b969ed9928758c11a19382026fa35d21f52c5eb passed after separate KaiN1One release-signing approval; future runs require fresh policy checks and Environment approval",
+      "evidence": "rewrite/release/evidence/android-qa-run-89.json"
+    },
+    {
+      "id": "windows11-clean",
+      "status": "BLOCKED",
+      "reason": "A hosted Windows Server runner is not a clean Windows 11 VM",
+      "evidence": null
+    },
+    {
+      "id": "windows-authenticode",
+      "status": "BLOCKED",
+      "reason": "No user-controlled Windows signing setup",
+      "evidence": null
+    },
+    {
+      "id": "android-signing",
+      "status": "PASS",
+      "reason": "Run89 versionCode3 used the expected permanent certificate and passed official APK/AAB checks inside the protected signer; separate downloaded-artifact review is a different gate",
+      "evidence": "rewrite/release/evidence/android-qa-run-89.json"
+    },
+    {
+      "id": "android-original-69-artifact-review",
+      "status": "PASS",
+      "scope": {
+        "source_run_id": 43574136079,
+        "artifact_id": 14105834067,
+        "version_code": 2
+      },
+      "reason": "Separately reviewed hosted verifier run80 passed review, provenance, original ZIP/files, official tools and APK/AAB certificate checks for original run69 only; not transferable to current run89",
+      "evidence": "rewrite/release/evidence/android-verification-run-80.json"
+    },
+    {
+      "id": "android-signed-artifact-review",
+      "status": "BLOCKED",
+      "reason": "Current run89/versionCode3 signing-CI checks passed, but separate independent official verification of its downloaded APK remains NOT_RUN; run80 PASS applies only to original run69/versionCode2",
+      "evidence": "rewrite/release/evidence/android-qa-run-89.json",
+      "scope": {
+        "source_run_id": 44031800034,
+        "artifact_id": 14306540310,
+        "version_code": 3
+      }
+    },
+    {
+      "id": "android-physical-10plus",
+      "status": "BLOCKED",
+      "reason": "Owner reports success on Samsung Galaxy S24 Ultra Android17/One UI9 in the context of QA89; detailed case protocol, installed APK hash and full physical-device matrix remain incomplete",
+      "evidence": "rewrite/release/evidence/android-qa-run-89.json"
+    },
+    {
+      "id": "android-16k-runtime",
+      "status": "BLOCKED",
+      "reason": "ELF/ZIP checks are prerequisites, not a 16 KiB runtime test",
+      "evidence": null
+    },
+    {
+      "id": "oem-background-accessibility",
+      "status": "BLOCKED",
+      "reason": "OEM restrictions, TalkBack and hardware input need recorded device QA",
+      "evidence": null
+    },
+    {
+      "id": "staging-retention",
+      "status": "BLOCKED",
+      "reason": "PR23 completed-task removal includes targeted staging cleanup; general automatic retention and cleanup after failed/abandoned transfers remain unimplemented",
+      "evidence": null
+    },
+    {
+      "id": "distribution-license-source",
+      "status": "BLOCKED",
+      "reason": "Final actual-binary/vendor/source correspondence and application distribution-license decision require review",
+      "evidence": null
+    },
+    {
+      "id": "android-commercial-sites",
+      "status": "NOT_APPLICABLE",
+      "reason": "Not advertised; no native yt-dlp/Python/JS bundle",
+      "evidence": "rewrite/docs/M5_SOURCE_RESEARCH.md"
+    }
+  ]
+}
